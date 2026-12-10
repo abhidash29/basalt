@@ -598,6 +598,24 @@ void test_host_memory() {
             "the cache in CMA pageblocks counted as pinnable");
     put("meminfo", "MemTotal: 134217728 kB\nMemAvailable: 104857600 kB\nCmaFree: 125829120 kB\n");
     require(probe("") && m.available == 100 * GiB && m.pinnable == 0, "CmaFree above MemAvailable: nothing pinnable");
+    // a CmaTotal of 0 beside CMA pageblocks: their size is the zones' `cma` pages in the zoneinfo beside meminfo
+    const uint64_t page = basalt::platform::system_page_size();
+    const uint64_t zone_pages = 3 * GiB / page;
+    put("zoneinfo", "Node 0, zone      DMA\n  pages free     3840\n        cma      0\nNode 0, zone   Normal\n"
+                    "  pages free     1000\n        managed  4000\n        cma      " + std::to_string(zone_pages / 3) +
+                    "\n    nr_free_cma  12\nNode 0, zone    DMA32\n        cma      " +
+                    std::to_string(zone_pages - zone_pages / 3) + "\n");
+    put("meminfo", "MemTotal: 134217728 kB\nMemAvailable: 104857600 kB\nCmaTotal: 0 kB\nCmaFree: 1048576 kB\n");
+    require(probe("") && m.cma_total == zone_pages * page && m.pinnable == 100 * GiB - zone_pages * page,
+            "the zones' CMA pages left out beside a CmaTotal of 0");
+    put("meminfo", "MemTotal: 134217728 kB\nMemAvailable: 104857600 kB\nCmaTotal: 0 kB\nCmaFree: 5242880 kB\n");
+    require(probe("") && m.pinnable == 95 * GiB, "CmaFree above the zones' CMA pages wins");
+    put("meminfo", "MemTotal: 134217728 kB\nMemAvailable: 104857600 kB\nCmaTotal: 8388608 kB\nCmaFree: 0 kB\n");
+    require(probe("") && m.cma_total == 8 * GiB && m.pinnable == 92 * GiB, "a CmaTotal above the zones' count wins");
+    put("zoneinfo", "Node 0, zone Normal\n        cma      lots\n");
+    put("meminfo", "MemTotal: 134217728 kB\nMemAvailable: 104857600 kB\nCmaTotal: 0 kB\nCmaFree: 1048576 kB\n");
+    require(probe("") && m.cma_total == 0 && m.pinnable == 99 * GiB, "a malformed zoneinfo adds nothing");
+    fs::remove(t.path / "zoneinfo");
     // a pinned fill whose end leaves fewer free pages outside the CMA pageblocks than in them takes base pages
     HostMemory cma{100 * GiB, ~0ull, 87 * GiB, 100 * GiB, 13 * GiB};
     HostMemory cached{100 * GiB, ~0ull, 87 * GiB, 23 * GiB, 13 * GiB};   // most of the RAM is page cache

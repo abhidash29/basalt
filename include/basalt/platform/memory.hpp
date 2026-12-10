@@ -184,10 +184,11 @@ bool cgroup_available_bytes(uint64_t limit, const CgroupMemoryStat& stat, uint64
 /// the RAM this process can get.  `available`: MemAvailable, lowered to the room under the tightest cgroup limit;
 /// `cgroup_limit`: that tightest limit itself (v2 memory.max of the group and its ancestors, or v1
 /// memory.limit_in_bytes), ~0 when there is none - what a container can never exceed.  `pinnable`: the part of
-/// `available` that page-locked memory may take: the CMA pageblocks (the larger of CmaTotal and CmaFree) are left out,
+/// `available` that page-locked memory may take: the CMA pageblocks (the larger of their size and CmaFree) are left out,
 /// since a long-term pin moves its pages out of them and never into them.  `free`, `cma_free` and `cma_total`: the
-/// host's free pages (MemFree), the free pages in its CMA pageblocks (CmaFree) and their size (CmaTotal), 0 where the
-/// OS gives none of them; they are read even when a cgroup file is malformed.
+/// host's free pages (MemFree), the free pages in its CMA pageblocks (CmaFree) and their size (CmaTotal, or the zones'
+/// `cma` pages in the zoneinfo file beside meminfo where that is larger), 0 where the OS gives none of them; they are
+/// read even when a cgroup file is malformed.
 struct HostMemory {
     uint64_t available = 0;
     uint64_t cgroup_limit = ~uint64_t{0};

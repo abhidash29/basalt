@@ -214,6 +214,22 @@ namespace {
 uint64_t less_cma(uint64_t avail, uint64_t cma_free, uint64_t cma_total) {
     return avail - std::min(avail, std::max(cma_free, cma_total));
 }
+
+// The CMA pageblocks' size from a zoneinfo file (each zone's `cma <pages>` line), 0 without one: it holds them where
+// meminfo's CmaTotal reads 0.
+uint64_t zone_cma_bytes(const std::filesystem::path& zoneinfo) {
+    std::ifstream info(zoneinfo);
+    std::string line;
+    uint64_t pages = 0;
+    while (std::getline(info, line)) {
+        std::istringstream fields(line);
+        std::string key;
+        uint64_t value = 0;
+        if (fields >> key >> value && key == "cma") pages += std::min(value, std::numeric_limits<uint64_t>::max() - pages);
+    }
+    const uint64_t page = system_page_size();
+    return pages <= std::numeric_limits<uint64_t>::max() / page ? pages * page : 0;
+}
 }  // namespace
 
 #if defined(_WIN32)
@@ -393,8 +409,16 @@ bool read_host_available_memory(HostMemory& m, const std::string& meminfo_arg, c
         sample->host_available = bytes;
     }
     // A long-term pin moves its pages out of CMA pageblocks, so neither their free pages nor the cache MemAvailable
-    // counts in them is pinnable: the CMA area is left out, or CmaFree where that is the larger (a CmaTotal of 0
-    // beside free CMA pages is reported too).
+    // counts in them is pinnable: the CMA area is left out, or CmaFree where that is the larger.  Some kernels report
+    // a CmaTotal of 0 beside CMA pageblocks; zoneinfo (beside meminfo) counts them per zone.  The area is fixed at
+    // boot, so the system's zoneinfo is read once; a test's on every call.
+    const std::filesystem::path zoneinfo = std::filesystem::path(meminfo).parent_path() / "zoneinfo";
+    if (meminfo_arg.empty()) {
+        static const uint64_t system_zone_cma = zone_cma_bytes(zoneinfo);
+        cma_total = std::max(cma_total, system_zone_cma);
+    } else {
+        cma_total = std::max(cma_total, zone_cma_bytes(zoneinfo));
+    }
     m.pinnable = less_cma(bytes, cma_free, cma_total);
     m.free = mem_free;
     m.cma_free = cma_free;
