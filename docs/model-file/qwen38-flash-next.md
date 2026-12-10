@@ -75,3 +75,17 @@ their six fp16 vectors.
 With `ngram_embedding.safetensors` in `DIR`, `per_layer_token_embd.weight` has type `180 + K` (K = 1 to 8): rows of 160
 values, `2 + 20K` bytes each (an fp16 scale and 160 steps of K bits), and `per_layer_token_embd.head_bias` (F16, 160 x 16)
 holds the heads' biases. `--ngram-from-base` keeps the base pack's table instead; `meta.exl3.n_gram_table` says which.
+
+## Sharing the n-gram table
+
+Packs of one base model (a GGUF quant and a fine-tune of it, say) often hold the same n-gram table, 50.7 GiB in Q8_0. The
+converter moves it out of a pack into a GGUF that holds the table alone, which every such pack then reads:
+
+```sh
+python3 tools/convert/convert.py --splice A.basalt --ngram-file ngram-Q8_0.gguf --out A-shared.basalt   # writes the file
+python3 tools/convert/convert.py --splice B.basalt --ngram-file ngram-Q8_0.gguf --out B-shared.basalt   # checks B's table is the same
+```
+
+The new pack's `meta.external.ngram` names the file relative to the pack's folder, with its SHA-256; every other byte is
+the old pack's. Keep the file at that path (a hard link beside each pack works). `--ple-io direct` and `ram` read it as they
+read a table inside a pack, and the output is the same.

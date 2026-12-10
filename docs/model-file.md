@@ -6,6 +6,9 @@ not in it.
 
 - **Layout:** a 64 KiB header (magic `BASALTMF`, version 2, up to 511 named sections with offset, size and SHA-256), then sections aligned
   to 2 MiB. Authoritative: [model_format.hpp](../include/basalt/core/model_format.hpp).
+- **External sections:** `meta.external` can place a section in another file, so packs with the same bytes share it;
+  the converter's `--splice PACK --ngram-file FILE` does this for a qwen4exp n-gram table
+  ([Flash-Next](model-file/qwen38-flash-next.md#sharing-the-n-gram-table)).
 - **Versions:** the engine reads version 2 only. Version 1 files convert with
   [tools/migrations/basalt_v1_to_v2.py](../tools/migrations/README.md), without a download. What changed:
   [file format changes](basalt-file-changelog.md).

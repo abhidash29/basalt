@@ -49,6 +49,9 @@ download or any re-quantizing.
   pack's `mtp/*` sections and a `gguf_kv.general.name` naming a model a published draft exists for (Qwen4-35B-A3B); the
   engine ignores sections it does not name, so an engine from before it runs such a pack
   plain, and a pack without it runs plain on any engine.
+- **Added `meta.external`, optional, no version change:** a section held in another file (`file` relative to the pack's
+  folder, `offset`, `bytes`, `sha256`), so packs of the same n-gram table share one file. A tensor record names it with
+  `section`. An engine from before it refuses such a pack: the tensor names a missing section.
 - **Trimmed `meta`:** no `sampling` (the server reads the GGUF metadata's `general.sampling.*` keys), no `profile` or
   `hc8` records and no converter revision, provenance that changed whenever a section was replaced.
 
