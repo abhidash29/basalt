@@ -278,7 +278,9 @@ Basalt refuses settings that would leave the machine without memory, and never s
   first, or holds their RAM when it page-locks them later; the expert tiers then take the free RAM less the reserve and less
   the driver's tracking of the pages they pin (`RAM floor ...` in the start log). Flash-Next's copy and top-up also leave 2 GiB beside the reserve
   for the host memory the engine takes after they read the free RAM (CUDA graphs, the first request), so the free RAM settles
-  above the guard, not on it. When some experts stay in the file, the
+  above the guard, not on it. Page-locked memory cannot use Linux's CMA area (CmaTotal, or the zones' `cma` pages in
+  `/proc/zoneinfo` where that reads 0; `not pinnable` in the log), but the reserve and the file cache's floor may lie in
+  it: only the 2 GiB and the tracking come out of the RAM a pin can take. When some experts stay in the file, the
   tiers also leave the OS file cache they are read through a floor: one prompt chunk's file reads and two layers' share of
   those experts, at least 4 GiB, and never more than the RAM the experts are short of. Programs left idle beside a small reserve may be swapped out.
 - While serving, the RAM guard holds the reserve: below it, it parks conversations to disk or drops them. A request waits up to 30 s
