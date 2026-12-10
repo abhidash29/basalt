@@ -25,8 +25,9 @@
 #define GGML_COMMON_IMPL_CUDA
 #include "basalt/ggml/ggml_common.h"
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 890
-#error "the MMQ kernels are built for compute capability 8.9 (an Ada peer) and 12.0 only"
+// sm_86 is the floor: the int8 mma.sync / ldmatrix / cp.async paths need sm_80, and no MMQ code is Ada-specific
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 860
+#error "the MMQ kernels are built for compute capability 8.6 (an Ampere peer), 8.9 (an Ada peer) and 12.0 only"
 #endif
 
 #define WARP_SIZE 32
