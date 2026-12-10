@@ -1,9 +1,14 @@
 // tests/core/model_file_test.cpp - the .basalt reader (basalt/core/model_file.hpp) on a synthetic file: the table and
 // its refusals, the JSON of `meta`, the GGUF view of the `gguf` section, the expert layout read from its section's
-// text, and the hc8 table round trip.  No model, no GPU.
+// text, the hc8 table round trip, and external sections (an n-gram table in a file of its own, read row for row as the
+// same table inside a pack, and past the dense loader's checks).  No model, no GPU.
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/core/model_file.hpp"
+#include "basalt/core/weights.hpp"
 #include "basalt/kernels/cpu/expert_layout.hpp"
+#include "basalt/models/builtin.hpp"
+#include "basalt/models/qwen4exp/decode/native_dense.hpp"
+#include "basalt/models/qwen4exp/kernels/ngram.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -83,6 +88,7 @@ std::string hc8_section(const Hc8Copy& c) {
 }  // namespace
 
 int main() {
+    basalt::models::register_builtin_models();   // the dense loader checks the architecture
     TempDir d;
     // the gguf section: two tensors at kTensorAlign
     std::string gg(2 * kTensorAlign, '\0');
@@ -269,6 +275,123 @@ int main() {
                   "hc_fp8_read rejects invalid/overflow entry #" + std::to_string(idx) + ": " + berr);
         }
         check(hc_fp8_find("w", 4, 8) == nullptr, "failed hc_fp8_read clears previous table entries");
+    }
+
+    std::printf("5. external sections\n");
+    {
+        // a Q8_0 table of 160-value rows (5 blocks of 34 bytes): in the pack's gguf section, and the same bytes at
+        // offset 192 of a shared file (a one-tensor GGUF's data start)
+        constexpr uint64_t kRows = 64, kRb = 170, kAt = 192;
+        std::string table(kRows * kRb, '\0');
+        for (uint64_t r = 0; r < kRows; ++r)
+            for (uint64_t b = 0; b < 5; ++b) {
+                char* blk = table.data() + r * kRb + b * 34;
+                const uint16_t scale = (uint16_t) (0x2000 + r * 5 + b);   // small positive f16 scales
+                std::memcpy(blk, &scale, 2);
+                for (int k = 0; k < 32; ++k) blk[2 + k] = (char) (int8_t) ((r * 31 + b * 7 + k * 13) % 255 - 127);
+            }
+        const fs::path sub = d.path / "pack";
+        fs::create_directories(sub);
+        std::ofstream(d.path / "shared.gguf", std::ios::binary) << std::string(kAt, 'h') << table;
+        const std::string shape = R"("shape":[160,64],"bytes":10880)";
+        const std::string kv = R"("gguf_kv":{"general.architecture":"qwen4exp"})";
+        const std::string in_path = write_model(d.path / "in.basalt",
+            {{"meta", "{" + kv + R"(,"tensors":{"per_layer_token_embd.weight":{"type":"Q8_0","type_id":8,)" + shape +
+                          R"(,"offset":0}}})"},
+             {"gguf", table}});
+        const std::string ext_meta = "{" + kv + R"(,"tensors":{"per_layer_token_embd.weight":{"type":"Q8_0","type_id":8,)" +
+                                     shape + R"(,"offset":0,"section":"ngram"}},)"
+                                     R"("external":{"ngram":{"file":"../shared.gguf","offset":192,"bytes":10880}}})";
+        const std::string ext_path = write_model(sub / "ext.basalt", {{"meta", ext_meta}, {"gguf", std::string(16, 'g')}});
+        const std::string shared = (sub / "../shared.gguf").string();
+
+        ModelFile em;
+        std::string eerr;
+        check(em.open(ext_path, eerr) && em.load_meta(eerr) && em.register_gguf_view(eerr), "an external section opens: " + eerr);
+        const ModelFile::Section* ns = em.find("ngram");
+        check(ns != nullptr && ns->path == shared && ns->offset == kAt && ns->bytes == table.size(),
+              "find() names the shared file, relative to the pack's folder");
+        check(em.range("ngram").path == shared && em.range("ngram").offset == kAt, "range() reads the shared file");
+        std::vector<uint8_t> got;
+        check(em.read("ngram", got, eerr) && std::string(got.begin(), got.end()) == table, "read() returns its bytes: " + eerr);
+        {
+            const basalt::GgufFile g(ext_path);
+            const basalt::TensorInfo* t = g.find("per_layer_token_embd.weight");
+            check(t != nullptr && t->file == shared && t->offset == kAt, "the GGUF view's tensor carries the file and offset");
+            bool threw = false;
+            try { (void) g.tensor_data(*t); } catch (const std::exception&) { threw = true; }
+            check(threw, "tensor_data refuses a tensor of another file");
+        }
+        ModelFile im;
+        check(im.open(in_path, eerr) && im.load_meta(eerr) && im.register_gguf_view(eerr), "the self-contained pack opens: " + eerr);
+
+        basalt::kernels::PleTable in_tab, ext_tab;
+        std::string terr;
+        check(in_tab.open(in_path, terr, basalt::kernels::PleIoOptions{}), "the in-pack table opens: " + terr);
+        check(ext_tab.open(ext_path, terr, basalt::kernels::PleIoOptions{}) && ext_tab.path() == shared &&
+                  ext_tab.rows() == kRows,
+              "the external table opens with --ple-io direct from the shared file: " + terr);
+        basalt::kernels::PleIoOptions mapped;
+        mapped.mode = basalt::kernels::PleIo::Mmap;
+        basalt::kernels::PleTable refused;
+        check(!refused.open(ext_path, terr, mapped) && terr.find("direct or ram") != std::string::npos,
+              "an unlocked mapping of an external table is refused: " + terr);
+        uint32_t rows16[16];
+        for (int i = 0; i < 16; ++i) rows16[i] = (uint32_t) ((i * 37 + 5) % kRows);
+        std::vector<float> a(2560), b(2560);
+        terr.clear();
+        const bool ga = in_tab.gather_rows(rows16, 1, a.data(), terr);
+        const bool gb = ext_tab.gather_rows(rows16, 1, b.data(), terr);
+        check(ga && gb && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0 && a[0] != 0.0f,
+              "the external table's rows equal the in-pack table's bit for bit: " + terr);
+        basalt::kernels::PleIoOptions ram;
+        ram.mode = basalt::kernels::PleIo::Mmap;
+        ram.lock = true;
+        basalt::kernels::PleTable ram_tab;
+        std::vector<float> c(2560);
+        const bool rok = ram_tab.open(ext_path, terr, ram) && ram_tab.gather_rows(rows16, 1, c.data(), terr);
+        check(rok && std::memcmp(a.data(), c.data(), a.size() * sizeof(float)) == 0,
+              "with --ple-io ram the external table reads the same rows: " + terr);
+
+        const std::vector<std::pair<std::string, std::string>> bad = {
+            {R"({"ngram":{"file":"../missing.gguf","offset":0,"bytes":8}})", "cannot be opened"},
+            {R"({"ngram":{"file":"../shared.gguf","offset":192,"bytes":10881}})", "which holds"},
+            {R"({"gguf":{"file":"../shared.gguf","offset":0,"bytes":8}})", "a section of the file"},
+            {R"({"ngram":{"file":"../shared.gguf","offset":0,"bytes":0}})", "malformed"},
+            {R"({"ngram":{"offset":0,"bytes":8}})", "malformed"},
+        };
+        for (size_t idx = 0; idx < bad.size(); ++idx) {
+            const std::string bp = write_model(sub / ("bad_ext_" + std::to_string(idx) + ".basalt"),
+                {{"meta", "{" + kv + R"(,"tensors":{},"external":)" + bad[idx].first + "}"}, {"gguf", std::string(16, 'g')}});
+            ModelFile bm;
+            std::string berr;
+            check(bm.open(bp, berr) && !bm.load_meta(berr) && berr.find(bad[idx].second) != std::string::npos,
+                  "a bad external section #" + std::to_string(idx) + " is refused: " + berr);
+        }
+
+        // the table far into its file, past the end of the pack: the dense loader's span checks leave it to ModelFile
+        constexpr uint64_t kFar = 64ull << 20;
+        {
+            std::ofstream far(d.path / "far.gguf", std::ios::binary);
+            far.seekp((std::streamoff) kFar);
+            far << table;
+        }
+        const std::string arch_kv = R"("gguf_kv":{"general.architecture":"qwen4exp","qwen4exp.block_count":48,)"
+            R"("qwen4exp.embedding_length":2560,"qwen4exp.expert_count":512,"qwen4exp.expert_used_count":10,)"
+            R"("qwen4exp.attention.head_count":24,"qwen4exp.attention.head_count_kv":2})";
+        const std::string far_path = write_model(sub / "far.basalt",
+            {{"meta", "{" + arch_kv + R"(,"tensors":{"per_layer_token_embd.weight":{"type":"Q8_0","type_id":8,)" + shape +
+                          R"(,"offset":0,"section":"ngram"}},"external":{"ngram":{"file":"../far.gguf","offset":)" +
+                          std::to_string(kFar) + R"(,"bytes":10880}}})"},
+             {"gguf", std::string(16, 'g')}});
+        ModelFile fm;
+        check(fm.open(far_path, eerr) && fm.load_meta(eerr) && fm.register_gguf_view(eerr), "a far external table opens: " + eerr);
+        basalt::core::WeightTable wt;
+        basalt::core::NativeDense dense;
+        eerr.clear();
+        const bool dense_loaded = dense.load({far_path}, wt, eerr);
+        check(!dense_loaded && eerr.find("no supported") != std::string::npos,
+              "the dense loader passes a tensor of another file (and finds no matrix): " + eerr);
     }
     std::printf("%s\n", g_fail ? "FAILED" : "all passed");
     return g_fail ? 1 : 0;

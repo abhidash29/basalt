@@ -213,7 +213,9 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                 err = "native dense: duplicate split shard number"; return false;
             }
             std::vector<uint64_t> offsets;
-            for (const auto& tensor : gguf.tensors()) offsets.push_back(tensor.offset);
+            // a tensor in another file (an external section) has offsets in that file, which ModelFile range-checks
+            for (const auto& tensor : gguf.tensors())
+                if (tensor.file.empty()) offsets.push_back(tensor.offset);
             std::sort(offsets.begin(), offsets.end());
             if (std::adjacent_find(offsets.begin(), offsets.end()) != offsets.end()) {
                 err = "native dense: tensor payload offsets overlap"; return false;
@@ -222,6 +224,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
             // an ignored tensor must not overlap the native matrix that follows it.
             const uint64_t payload = gguf.file_size() - gguf.data_start();
             for (const auto& tensor : gguf.tensors()) {
+                if (!tensor.file.empty()) continue;
                 int block_elements = 0, block_bytes = 0;
                 uint64_t elements = 1;
                 if (tensor.shape.empty() || !basalt::block_geometry(tensor.type, block_elements, block_bytes) ||

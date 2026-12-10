@@ -349,7 +349,7 @@ FileRange ModelFile::range(const std::string& name) const {
     const Section* s = find(name);
     // an empty section reads as absent (a zero size would mean "to the end of the file")
     if (s == nullptr || s->bytes == 0) return {};
-    return FileRange(path_, s->offset, s->bytes);
+    return FileRange(s->path.empty() ? path_ : s->path, s->offset, s->bytes);
 }
 
 bool ModelFile::read(const std::string& name, std::vector<uint8_t>& out, std::string& err) const {
@@ -357,7 +357,7 @@ bool ModelFile::read(const std::string& name, std::vector<uint8_t>& out, std::st
     if (s == nullptr) { err = path_ + " has no '" + name + "' section"; return false; }
     out.resize((size_t) s->bytes);
     if (s->bytes == 0) return true;
-    return read_range_at(FileRange(path_, s->offset, s->bytes), 0, out.data(), s->bytes, err);
+    return read_range_at(FileRange(s->path.empty() ? path_ : s->path, s->offset, s->bytes), 0, out.data(), s->bytes, err);
 }
 
 bool ModelFile::load_meta(std::string& err) {
@@ -366,7 +366,53 @@ bool ModelFile::load_meta(std::string& err) {
     if (!read("meta", raw, err)) return false;
     if (!parse_json((const char*) raw.data(), raw.size(), meta_, err)) { err = path_ + ": meta: " + err; return false; }
     if (!meta_.is_object()) { err = path_ + ": meta is not a JSON object"; return false; }
+    if (!add_external_sections(err)) return false;
     meta_loaded_ = true;
+    return true;
+}
+
+// meta.external: {"<section>": {"file": F, "offset": O, "bytes": N, "sha256": hex}}, the section being N bytes at O
+// in F (relative to this file's folder unless absolute).  The hash is the converter's to check; here the file must
+// exist and hold the range.
+bool ModelFile::add_external_sections(std::string& err) {
+    const Json* ext = meta_.get("external");
+    if (ext == nullptr) return true;
+    if (!ext->is_object()) { err = path_ + ": meta.external is not an object"; return false; }
+    const size_t slash = path_.find_last_of("/\\");
+    const std::string dir = slash == std::string::npos ? std::string() : path_.substr(0, slash + 1);
+    for (const auto& [name, e] : ext->members) {
+        const Json* file = e.get("file");
+        const Json* off = e.get("offset");
+        const Json* n = e.get("bytes");
+        const auto is_u = [](const Json* j) { return j != nullptr && j->type == Json::Type::Int && !j->neg; };
+        if (!e.is_object() || file == nullptr || !file->is_string() || file->s.empty() || !is_u(off) || !is_u(n) ||
+            n->u64() == 0) {
+            err = path_ + ": meta.external['" + name + "'] is malformed";
+            return false;
+        }
+        if (find(name) != nullptr) {
+            err = path_ + ": meta.external names " + name + ", which is a section of the file";
+            return false;
+        }
+        const std::string& f = file->s;
+        const bool absolute = f[0] == '/' || f[0] == '\\' || (f.size() > 1 && f[1] == ':');
+        Section s;
+        s.name = name;
+        s.offset = off->u64();
+        s.bytes = n->u64();
+        s.path = absolute ? f : dir + f;
+        uint64_t have = 0;
+        if (!platform::file_size(s.path, have)) {
+            err = path_ + ": its section " + name + " is in " + s.path + ", which cannot be opened";
+            return false;
+        }
+        if (s.offset > have || s.bytes > have - s.offset) {
+            err = path_ + ": its section " + name + " is " + std::to_string(s.bytes) + " bytes at " +
+                  std::to_string(s.offset) + " in " + s.path + ", which holds " + std::to_string(have);
+            return false;
+        }
+        sections_.push_back(std::move(s));
+    }
     return true;
 }
 
@@ -447,6 +493,7 @@ bool ModelFile::register_gguf_view(std::string& err) const {
             }
         }
         ti.offset = sec->offset + off->u64();
+        ti.file = sec->path;
         view->tensors.push_back(std::move(ti));
     }
     gguf_register_virtual(path_, std::move(view));

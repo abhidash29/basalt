@@ -47,6 +47,7 @@ struct ExpertLayer {
 struct EngramInfo {
     bool present = false;
     uint64_t file_offset = 0;      ///< absolute offset of row 0
+    std::string file;              ///< the file holding the rows when not the pack (an external section)
     uint64_t rows = 0;
     uint32_t row_bytes = 96;       ///< F8_E4M3 values, one byte each
     int row_values = 96;

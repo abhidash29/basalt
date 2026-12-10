@@ -9,6 +9,7 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/f16_bits.hpp"
 #include "basalt/ngram/ple_reader.hpp"
+#include "basalt/platform/file.hpp"
 
 #include <cerrno>
 #include <cmath>
@@ -167,6 +168,7 @@ enum class PleFormat { IQ4_NL, Q5_0, Q5_1, Q8_0, BF16, EXL3 };
 
 struct PleTable::Impl {
     GgufFile* file = nullptr;
+    std::string path;   // the file the rows come from
     const uint8_t* data = nullptr;
     uint64_t n_rows = 0;
     PleFormat fmt = PleFormat::IQ4_NL;
@@ -317,7 +319,17 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
     // PleReader's row_bytes is a runtime parameter: every format's rows go through the same generic path
     // (ple_reader_test --selftest covers straddling, caching, in-flight tickets, keep-alive).
     impl_->n_rows = t->shape[1];
-    impl_->data = impl_->file->tensor_data(*t);
+    // A pack's external section (meta.external) holds the table in a file of its own, which other packs share; its
+    // offset is then absolute in that file and the table is read from there (no mapping of it).
+    const bool external = !t->file.empty();
+    const std::string table_path = external ? t->file : gguf_path;   // a copy: the parse is released below
+    if (external && !(io.mode == PleIo::Direct || io.lock)) {
+        err = "per_layer_token_embd.weight is in " + t->file + ": it is read with --ple-io direct or ram";
+        close();
+        return false;
+    }
+    impl_->data = external ? nullptr : impl_->file->tensor_data(*t);
+    impl_->path = table_path;
 
     // THE CHECK THAT MAKES THE OFFSET FALSIFIABLE.  The manifest's `shard2_tensor.offset` is 0, but that is
     // the offset within the GGUF's DATA SECTION: the file's first 192 bytes are a header, and reading at 0
@@ -328,8 +340,13 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
     // A shard may hold other tensors too (Swift 1.5's shard 1 holds layers 0-12 and the table): the table must
     // then fit inside the file at its own offset; alone in its shard (the original's shard 2) it fills it exactly.
     const uint64_t need = impl_->n_rows * (uint64_t) impl_->rb;
-    const uint64_t have = impl_->file->file_size() - impl_->file->data_start();
-    const bool alone = impl_->file->tensors().size() == 1;
+    uint64_t have = impl_->file->file_size() - impl_->file->data_start();
+    if (external && !basalt::platform::file_size(t->file, have)) {
+        err = "cannot open " + t->file + ", which holds per_layer_token_embd.weight";
+        close();
+        return false;
+    }
+    const bool alone = !impl_->file->is_virtual() && impl_->file->tensors().size() == 1;   // a GGUF shard of its own
     if (alone ? need != have : t->offset + need > have) {
         char buf[256];
         std::snprintf(buf, sizeof buf,
@@ -350,7 +367,7 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         delete impl_->file;
         impl_->file = nullptr;
         impl_->data = nullptr;
-        if (!impl_->reader.open(gguf_path, table_offset, n_rows, io.max_inflight, io.cache_rows, err,
+        if (!impl_->reader.open(table_path, table_offset, n_rows, io.max_inflight, io.cache_rows, err,
                                 impl_->rb)) {
             close();
             return false;
@@ -358,7 +375,7 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         impl_->reader.set_keepalive(io.keepalive_ms, io.keepalive_window_s);
         impl_->n_rows = n_rows;
     }
-    if (io.mode == PleIo::Mmap && io.lock && impl_->data != nullptr) {
+    if (io.mode == PleIo::Mmap && io.lock && (impl_->data != nullptr || external)) {
         // --ple-io ram: the table whole in anonymous memory on 2 MiB pages, held in RAM (core::RamTable, as
         // DeepSeek-V4.1 and Hy4-flash keep theirs) instead of a 4 KiB-stuck file view.  Its bytes come with the
         // start's pass (io.reads), or with a pass of their own here.
@@ -368,7 +385,7 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         impl_->file = nullptr;
         impl_->data = nullptr;
         core::LoadPlan own;
-        if (!impl_->ram.open(gguf_path, table_offset, n_rows * (uint64_t) impl_->rb, core::RamTable::kNgramPart,
+        if (!impl_->ram.open(table_path, table_offset, n_rows * (uint64_t) impl_->rb, core::RamTable::kNgramPart,
                              io.reads != nullptr ? *io.reads : own, err)) {
             close();
             return false;
@@ -450,6 +467,7 @@ void PleTable::close() {
     impl_->file = nullptr;
     impl_->data = nullptr;
     impl_->n_rows = 0;
+    impl_->path.clear();
     impl_->rb = PLE_ROW_BYTES;
     impl_->hd = PLE_HEAD_DIM;
     impl_->fmt = PleFormat::IQ4_NL;
@@ -457,6 +475,7 @@ void PleTable::close() {
     impl_->head_bias.clear();
 }
 
+const std::string& PleTable::path() const { return impl_->path; }
 bool PleTable::is_open() const { return impl_->data != nullptr || impl_->reader.is_open(); }
 bool PleTable::locked() const { return impl_->locked; }
 bool PleTable::ram_staged() const { return impl_->ram.data() != nullptr; }

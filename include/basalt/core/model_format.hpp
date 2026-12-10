@@ -31,6 +31,10 @@
 //   dspark/gguf              a DSpark drafter GGUF, whole; optional, meta.dspark records it
 //   vision/mmproj            the vision projector GGUF, whole
 //   vision/<name>            anything else the vision sidecar reads
+//
+// External sections: meta.external maps a section name to a byte range of another file,
+// {"<name>": {"file", "offset", "bytes", "sha256"}}, the file relative to the pack's folder unless absolute.  Packs that
+// hold the same bytes (an n-gram table, `ngram`) share one file; a tensor record names the section as usual.
 #include <cstdint>
 
 namespace basalt::core {

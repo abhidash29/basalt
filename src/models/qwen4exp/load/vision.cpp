@@ -69,11 +69,11 @@ int vision(Context& context) {
             // --ple-io direct's random reads (up to --ple-inflight at once) are for SSDs; a rotational disk can take
             // longer than the stall watchdog's limit for one prompt chunk's rows.  Recommended, not forced.
             std::string dev;
-            if (basalt::platform::disk_rotational(o.model, dev) == 1)
+            if (basalt::platform::disk_rotational(ple_table.path(), dev) == 1)
                 basalt::log::warn("basalt generate", "the n-gram table (%s) is on a rotational disk (%s): "
                                      "--ple-io direct reads it at random and can stall a prompt for minutes. "
                                      "--ple-io ram (it then needs RAM for the table) or the model on an SSD is "
-                                     "recommended", o.model.c_str(), dev.c_str());
+                                     "recommended", ple_table.path().c_str(), dev.c_str());
         }
         if (pio.keepalive_ms > 0)
             basalt::log::info("basalt generate", "the SSD is kept awake while rows are read: one page of the table after "

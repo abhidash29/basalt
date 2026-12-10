@@ -313,6 +313,9 @@ struct TensorInfo {
     std::vector<uint64_t> shape; // GGUF order: dim 0 varies fastest
     uint32_t type = 0;
     uint64_t offset = 0;
+    /// A virtual view's tensor whose bytes are in another file (a .basalt's external section): that file, and `offset`
+    /// is absolute in it.  Empty for a tensor of the viewed file.
+    std::string file;
     uint64_t elements() const {
         uint64_t n = 1;
         for (auto d : shape) n *= d;
@@ -529,7 +532,10 @@ public:
         auto it = meta_.find(key);
         return it == meta_.end() ? nullptr : &it->second;
     }
-    const uint8_t* tensor_data(const TensorInfo& t) const { return base_ + data_start_ + t.offset; }
+    const uint8_t* tensor_data(const TensorInfo& t) const {
+        if (!t.file.empty()) throw std::runtime_error("GGUF: " + t.name + " is in " + t.file + ", not mapped with " + path_);
+        return base_ + data_start_ + t.offset;
+    }
 
 private:
     void open() {

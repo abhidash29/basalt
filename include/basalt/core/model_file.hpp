@@ -9,6 +9,9 @@
 // `meta.tensors`, whose offsets are absolute file offsets, so the loaders that read GGUF tensors in place read them
 // from the .basalt unchanged.
 //
+// An external section (meta.external) is a byte range of another file, which several packs can share: find() and
+// range() answer with that file's path, and a tensor in it carries the path in TensorInfo::file.
+//
 // The `hc8` section is a table of the 8-bit hyper-connection copies, little-endian:
 //   Hc8Header                 magic "BASALTH8", version, n_entries
 //   n_entries x Hc8Entry      name (NUL-padded), rows, cols, srow, offset (from the start of the section), bytes
@@ -85,6 +88,7 @@ public:
         std::string name;
         uint64_t offset = 0;
         uint64_t bytes = 0;
+        std::string path;    ///< the file holding the bytes: empty for this file, else an external section's
     };
 
     /// Opens `path`: checks the magic, the version, the size and every section's bounds, and reads the table.
@@ -97,7 +101,7 @@ public:
     FileRange range(const std::string& name) const;
     bool read(const std::string& name, std::vector<uint8_t>& out, std::string& err) const;
 
-    /// Parses the `meta` section (once).
+    /// Parses the `meta` section (once) and adds the external sections it lists (meta.external).
     bool load_meta(std::string& err);
     const Json& meta() const { return meta_; }
 
@@ -105,6 +109,8 @@ public:
     bool register_gguf_view(std::string& err) const;
 
 private:
+    bool add_external_sections(std::string& err);
+
     std::string path_;
     uint64_t file_bytes_ = 0;
     std::vector<Section> sections_;

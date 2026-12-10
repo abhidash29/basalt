@@ -218,6 +218,7 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
         }
         e.present = true;
         e.file_offset = sec->offset;
+        e.file = sec->path;
         e.rows = rj->u64();
         const uint64_t rb = rbj->u64(), rv = rvj->u64();
         e.row_bytes = (uint32_t) rb;

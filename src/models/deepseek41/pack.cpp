@@ -354,6 +354,7 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
             return false;
         }
         e.file_offset = sec->offset;
+        e.file = sec->path;
         e.rows = rows_j->u64();
         const uint64_t row_bytes_u = rb_j->u64();
         const uint64_t row_values_u = rv_j->u64();

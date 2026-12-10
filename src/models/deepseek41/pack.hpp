@@ -62,6 +62,7 @@ struct ExpertLayer {
 struct EngramInfo {
     bool present = false;
     uint64_t file_offset = 0;      ///< absolute offset of row 0
+    std::string file;              ///< the file holding the rows when not the pack (an external section)
     uint64_t rows = 0;
     int type = 20;                 ///< ggml row type: IQ4_NL (20), Q5_K (13), Q6_K (14), MXFP4 (39) or MXFP8 (43)
     uint32_t row_bytes = 144;

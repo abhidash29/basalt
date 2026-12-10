@@ -1156,7 +1156,7 @@ if(BUILD_TESTING)
   set_tests_properties(prompt_split_state_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   # the .basalt reader: table, meta JSON, the GGUF view of the source tensors, the layout text, the hc8 table
   add_executable(model_file_test tests/core/model_file_test.cpp)
-  target_link_libraries(model_file_test PRIVATE model_qwen4exp_engine)
+  target_link_libraries(model_file_test PRIVATE model_qwen4exp_engine models)
   basalt_embed_manifest(model_file_test)
   basalt_cpu_test(NAME model_file_test COMMAND model_file_test)
   set_tests_properties(model_file_test PROPERTIES TIMEOUT 60)

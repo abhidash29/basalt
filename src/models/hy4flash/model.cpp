@@ -511,10 +511,10 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
         engram_ = std::make_unique<ngram::PleReader>();
         const EngramInfo& e = pack_.engram;
         if (req.ple_io == "ram") {
-            if (!engram_ram_.open(path, e.file_offset, e.rows * (uint64_t) e.row_bytes, core::RamTable::kNgramPart, reads, err) ||
+            if (!engram_ram_.open(e.file.empty() ? path : e.file, e.file_offset, e.rows * (uint64_t) e.row_bytes, core::RamTable::kNgramPart, reads, err) ||
                 !engram_->open_ram(engram_ram_.data(), e.rows, err, e.row_bytes))
                 return {model::Status::Error, "hy4flash: " + err};
-        } else if (!engram_->open(path, e.file_offset, e.rows, 256, 1 << 20, err, e.row_bytes)) {
+        } else if (!engram_->open(e.file.empty() ? path : e.file, e.file_offset, e.rows, 256, 1 << 20, err, e.row_bytes)) {
             return {model::Status::Error, "hy4flash: " + err};
         }
     }
