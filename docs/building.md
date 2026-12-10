@@ -67,6 +67,25 @@ Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`.
 - Kernel parity tests need the GPU. `expert_parity` and `pool_test` use a synthetic fixture; `--file experts.bin` checks real blobs.
 - Server tests: `python -m unittest discover -s serve/tests -t .` after `pip install -r requirements-test.txt`.
 - Tokenizer parity: register `tokenizer_parity` with `-DBASALT_TOKENIZER_DIR=<a pack's tokenizer/ directory>`.
+- Run GPU tests one at a time (`ctest -j1`, the default): in parallel they compete for the cards, and some fail for that
+  reason alone (`batch_graph_memory_test`, `qsa_prompt_attn_parity`, `host_registration_test`, `checkpoint_transfer_test`).
+
+### Known failures: sm_120 main card + sm_86 peer, `-DBASALT_MODELS=qwen4exp -DPEER_AMPERE=ON`
+
+Measured with an RTX 5070 Ti and an RTX 3060. These 13 fail on the atlas branch whether or not a change is applied, so
+they are not regressions. Compare a change against the same list.
+
+- With both cards visible, six tests launch main-card kernels on the sm_86 card ("no kernel image is available for
+  execution on the device", or "shared-memory opt-in failed"). They pass, or skip, with only the Blackwell card visible
+  (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<its index>`): `prompt_split_state_test`, `window_gemm_two_gpu`
+  (skips), `gdn_head_split_parity`, `gdn_chunk_parity`, `cvec_parity`, `prefill_fp4_test`.
+- These also fail with only the Blackwell card visible:
+  - `hc8_parity`: "FAIL: row slices".
+  - `mid_chain_hold`, `mid_chain_hold_abort`: the kernel ends while the test holds an SM ("1 unexpected" / "2 unexpected").
+  - `dec_moe_parity_nvfp4`, `dec_moe_parity_a3b`, `dec_moe_parity_a3b_kq`: the peer-math and routing checks are
+    bitwise equal, then "dec_moe_vram: formats 40 / 40" (12 / 13 for `_kq`).
+  - `gpu_select_test` (CPU only): its expected messages predate `-DPEER_AMPERE=ON` (commit 875647b02), which lets an sm_86
+    card be a peer. The warning now lists that card as unused, and the `CUDA_VISIBLE_DEVICES` check reads "".
 
 A tail over-read is a read past the last byte a tensor owns, and the driver hands out device memory in slabs, so a plain
 `compute-sanitizer --tool memcheck` misses one that lands in a neighbouring allocation's bytes. `tools/run_sanitizer.sh`
