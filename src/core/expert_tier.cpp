@@ -184,7 +184,7 @@ bool ExpertTier::open(const Reserve& reserve, float* h_rows, core::LoadPlan& rea
     // what the machine can give the tier whatever else runs: its RAM (or the container's) less the engine's own buffers.
     // The home-versus-copies choice reads this alone, so the cache state at start never moves it.
     const uint64_t machine = std::min(platform::total_physical_memory(), hm.cgroup_limit);
-    const uint64_t total = machine - std::min(machine, hm.available - hm.pinnable);   // less what a pin cannot take
+    const uint64_t total = machine - std::min(machine, platform::unpinnable(hm));   // less what a pin cannot take
     // In --gpu-mode split each card's tier holds only n_layers_ of s_.profile_layers MoE layers, so one_each_ram is
     // that slice's size; share the machine's whole expert RAM room proportionally across the slices so split tiers do
     // not each claim the whole host RAM and falsely switch from VRAM homes to copies-only.
@@ -204,11 +204,12 @@ bool ExpertTier::open(const Reserve& reserve, float* h_rows, core::LoadPlan& rea
         // reads, so only the layers count)
         core::FileCache cache;
         for (const auto& e : s_.layers) cache.layer_bytes = std::max<uint64_t>(cache.layer_bytes, (uint64_t) n_expert_ * e.blob_bytes);
-        if (!ram_given)
-            tier_reserve = ram_reserve + core::pinned_cache_keep(
-                core::file_cache_keep(avail, ram_reserve, true,
-                                      (uint64_t) (homes_.ram + homes_.file + 1) * one_each_ram, cache),
-                hm.available - hm.pinnable);
+        if (!ram_given) {
+            // (the reserve stays in the pinnable RAM: the host memory taken after this reading is page-locked too)
+            const uint64_t keep = core::file_cache_keep(avail, ram_reserve, true,
+                                                        (uint64_t) (homes_.ram + homes_.file + 1) * one_each_ram, cache);
+            tier_reserve = core::pinned_floor(ram_reserve + keep, keep, platform::unpinnable(hm));
+        }
         ram_slots = ram_in();
         homes_ = core::policy::plan_homes(n_expert_, main_homes, peer_slots, ram_slots, ram_cap);
     }

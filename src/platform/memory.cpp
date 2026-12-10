@@ -519,6 +519,7 @@ uint64_t ram_budget(bool* known, bool pinned) {
     if (known) *known = reading;
     if (!reading) return UINT64_MAX;
     const uint64_t reserve = ram_reserve();
+    if (read && pinned) return std::min(m.pinnable, m.available > reserve ? m.available - reserve : 0);
     return avail > reserve ? avail - reserve : 0;
 }
 

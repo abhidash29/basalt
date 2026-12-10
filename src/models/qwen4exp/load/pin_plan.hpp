@@ -65,7 +65,7 @@ struct PinFacts {
     uint64_t resident_budget = 0;  // --resident-budget-gib (0: none)
     bool ram_known = false;
     uint64_t pinnable = 0;         // the RAM that can be locked
-    uint64_t ram_reserve = 0;      // the RAM the tiers leave free
+    uint64_t ram_reserve = 0;      // the RAM the tiers leave free in the pinnable RAM (core::pinned_floor)
     uint64_t checkpoints = 0;      // the solo chain's checkpoint blocks (checkpoint_blocks), reserved before the copy
     uint64_t checkpoint_topup = 0; // the slots' further checkpoint blocks, which the serve start locks from the RAM the copy leaves
 };

@@ -73,12 +73,18 @@ int resident_load(Context& context) {
             const uint64_t total = basalt::platform::total_physical_memory();
             const uint64_t cgroup = have_hm ? hm.cgroup_limit : ~0ull;
             const uint64_t physical = std::min(total > 0 ? total : avail, cgroup);
-            uint64_t cache_keep =
+            const uint64_t cache_keep =
                 basalt::core::file_cache_keep(avail, resident_headroom, o.resident_pin, complement, *context.file_cache);
-            if (o.resident_pin) cache_keep = basalt::core::pinned_cache_keep(cache_keep, hm.available - hm.pinnable);
             resident_headroom += cache_keep;
+            // a pinned copy: the reserve and the file cache are RAM for movable pages, which may sit where a pin cannot,
+            // so only the rest of the floor comes out of the pinnable RAM
+            const uint64_t unpinnable = o.resident_pin ? basalt::platform::unpinnable(hm) : 0;
+            if (o.resident_pin)
+                resident_headroom = basalt::core::pinned_floor(
+                    resident_headroom, basalt::platform::ram_reserve() + cache_keep, unpinnable);
             const uint64_t room_avail = basalt::core::ram_tier_room(avail, resident_headroom, o.resident_pin);
-            const uint64_t room_total = basalt::core::ram_tier_room(physical, resident_headroom, o.resident_pin);
+            const uint64_t room_total =
+                basalt::core::ram_tier_room(physical - std::min(physical, unpinnable), resident_headroom, o.resident_pin);
             const uint64_t requested = o.resident_budget > 0 ? std::min(o.resident_budget, complement) : 0;
             const uint64_t copy = o.resident_budget > 0 ? requested : std::min({auto_resident_bytes, complement, room_avail});
             const uint64_t file_bytes = complement - std::min(copy, room_total);
@@ -92,10 +98,12 @@ int resident_load(Context& context) {
             }
             if (avail > 0) {
                 constexpr double kGiB = 1073741824.0;
-                basalt::log::info("basalt generate", "RAM floor %.1f GiB (%.1f file cache) of %.1f GiB free, %.1f GiB "
-                                     "experts on SSD, RAM copy target %.1f GiB",
-                                  (double) (avail - room_avail) / kGiB, (double) cache_keep / kGiB, (double) avail / kGiB,
-                                  (double) file_bytes / kGiB, (double) copy / kGiB);
+                const uint64_t free_ram = avail + unpinnable;
+                basalt::log::info("basalt generate", "RAM floor %.1f GiB (%.1f file cache) of %.1f GiB free (%.1f not "
+                                     "pinnable), %.1f GiB experts on SSD, RAM copy target %.1f GiB",
+                                  (double) (free_ram - room_avail) / kGiB, (double) cache_keep / kGiB,
+                                  (double) free_ram / kGiB, (double) unpinnable / kGiB, (double) file_bytes / kGiB,
+                                  (double) copy / kGiB);
             }
         }
         std::vector<std::pair<int32_t, int32_t>> gpu_only = peer_only;

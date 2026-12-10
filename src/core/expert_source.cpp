@@ -553,7 +553,13 @@ bool FileExpertSource::plan_cache_complement(
     uint64_t headroom_bytes, uint64_t budget_bytes, const std::vector<std::pair<int32_t, int32_t>>* rank,
     bool allow_empty) {
     err.clear();
-    headroom_bytes = std::max(headroom_bytes, platform::ram_reserve());   // never lock into the reserve
+    // never lock into the reserve (a pinned copy: into its part outside the RAM a pin cannot take)
+    {
+        uint64_t reserve = platform::ram_reserve();
+        if (platform::HostMemory hm; pin && platform::host_available_memory(hm))
+            reserve = pinned_floor(reserve, reserve, platform::unpinnable(hm));
+        headroom_bytes = std::max(headroom_bytes, reserve);
+    }
     const bool budgeted = budget_bytes > 0;   // (a budget clamped to a room of 0 still ranks: it keeps none)
     const auto pin_t0 = std::chrono::steady_clock::now();
     if (base_ == nullptr) { err = "FileExpertSource: open the mapped experts before pinning a complement"; return false; }
@@ -1200,8 +1206,10 @@ uint64_t FileExpertSource::top_up(const std::vector<std::pair<int32_t, int32_t>>
                 want += blob_bytes_at(l, e);
     const uint64_t reserve = plan_reserve(basalt::platform::ram_reserve());
     const uint64_t keep = file_cache_keep(avail, reserve, pin, want, file_cache_);
+    const uint64_t floor = reserve + keep;
+    const uint64_t movable = basalt::platform::ram_reserve() + keep;
     const uint64_t room =
-        ram_tier_room(avail, reserve + (pin ? pinned_cache_keep(keep, hm.available - hm.pinnable) : keep), pin);
+        ram_tier_room(avail, pin ? pinned_floor(floor, movable, basalt::platform::unpinnable(hm)) : floor, pin);
     // hottest first, as many as fit
     std::vector<std::pair<int32_t, int32_t>> pick;
     std::vector<uint64_t> at;

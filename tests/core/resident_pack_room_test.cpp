@@ -79,6 +79,21 @@ int run_resident_pack_room_test() {
     check(ram_tier_room(avail, reserve, true) - ram_tier_pack_bytes(room, room, kSpares, kPlace) == kSpares,
           "the pinned room leaves the places beside the pack");
 
+    // A pinned tier leaves in the pinnable RAM only the part of its floor the RAM a pin cannot take does not hold: the
+    // movable part (reserve, file cache) may sit there, the page-locked part may not.  The room it gives is the lesser of
+    // the room above the whole floor in the available RAM and the room above the page-locked part in the pinnable RAM.
+    const uint64_t floor = gib(5), movable = gib(3);
+    check(pinned_floor(floor, movable, 0) == floor, "nothing unpinnable: the whole floor stays");
+    check(pinned_floor(floor, movable, gib(1)) == gib(4), "part of the reserve sits in the unpinnable RAM");
+    check(pinned_floor(floor, movable, gib(4.19)) == gib(2), "all of the reserve sits there, the rest stays");
+    check(pinned_floor(floor, floor, gib(9)) == 0, "a floor all movable, under the unpinnable RAM: none stays");
+    check(pinned_floor(floor, 0, gib(4)) == floor, "a floor all page-locked stays whole");
+    const uint64_t pinnable = gib(35), unpinnable = gib(4.19);
+    check(ram_tier_room(pinnable, pinned_floor(floor, movable, unpinnable), true) ==
+              std::min(ram_tier_room(pinnable + unpinnable, floor, true),
+                       ram_tier_room(pinnable, floor - movable, true)),
+          "the pinned floor's room is the lesser of the two rooms");
+
     std::printf("resident_pack_room_test: %d checks\n", checks);
     return 0;
 }

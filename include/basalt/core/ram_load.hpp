@@ -3,6 +3,7 @@
 // The bytes are read into it by the loader (loader.hpp).  Lookup of a placed blob stays with the model.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -164,10 +165,13 @@ inline uint64_t file_cache_keep(uint64_t avail, uint64_t reserve, bool pinned, u
     return keep < short_bytes ? keep : short_bytes;
 }
 
-/// The part of a file-cache keep (file_cache_keep) a pinned tier leaves free beside it: the page cache can also sit in
-/// the `unpinnable` RAM (available less pinnable, the CMA pageblocks), so only the rest comes out of the pinnable RAM.
-inline uint64_t pinned_cache_keep(uint64_t keep, uint64_t unpinnable) {
-    return keep - (keep < unpinnable ? keep : unpinnable);
+/// The part of a pinned tier's `floor` it leaves in the pinnable RAM: its `movable` part (the reserve, the file cache's
+/// keep: RAM that other programs' pages and the page cache fill) may sit in the `unpinnable` RAM (available less
+/// pinnable, the CMA pageblocks), so only the rest comes out of the pinnable RAM.  The page-locked part (the host memory
+/// taken after the plan, the driver's page tracking) stays in it.
+inline uint64_t pinned_floor(uint64_t floor, uint64_t movable, uint64_t unpinnable) {
+    const uint64_t in_unpinnable = std::min(floor, std::min(movable, unpinnable));
+    return floor - in_unpinnable;
 }
 
 /// Memory a pin takes whole large pages of: aligned to and padded to 2 MiB.

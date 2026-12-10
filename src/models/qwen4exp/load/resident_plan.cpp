@@ -218,8 +218,11 @@ int resident_plan(Context& context) {
         // cache the load drops is not free RAM.  A pinned copy is sized from what may be pinned instead.
         uint64_t base_ram = o.resident_pin ? basalt::platform::pinnable_memory() : in.ram_total;
         if (base_ram == 0) base_ram = basalt::platform::available_memory();
-        if (basalt::platform::HostMemory hm; basalt::platform::host_available_memory(hm))
+        uint64_t unpinnable = 0;   // where the reserve may sit beside a pinned copy
+        if (basalt::platform::HostMemory hm; basalt::platform::host_available_memory(hm)) {
             if (hm.cgroup_limit < base_ram) base_ram = hm.cgroup_limit;
+            if (o.resident_pin) unpinnable = basalt::platform::unpinnable(hm);
+        }
         in.ram_available = base_ram > 0 ? base_ram : basalt::platform::available_memory();
         in.peer = o.peer_devices.size() == 1 && o.resident_cpu_experts;   // peer-exclusive: one tier card
         in.serve = o.serve;
@@ -245,8 +248,10 @@ int resident_plan(Context& context) {
         in.extra_peer_excl = lent_bytes + spares_excl;
         in.floor_bytes = in.ram_available - basalt::core::ram_tier_room(
             in.ram_available,
-            std::max(o.resident_headroom, basalt::core::plan_reserve(basalt::platform::ram_reserve())) +
-                basalt::core::pin_tracking_bytes(basalt::core::host_plan_bytes()),
+            basalt::core::pinned_floor(
+                std::max(o.resident_headroom, basalt::core::plan_reserve(basalt::platform::ram_reserve())) +
+                    basalt::core::pin_tracking_bytes(basalt::core::host_plan_bytes()),
+                basalt::platform::ram_reserve(), unpinnable),
             o.resident_pin);
         bp::AutoGiven& gv = in.given;
         if (!(in.peer && in.serve) || o.peer_exclusive_given) {   // not applicable, or given

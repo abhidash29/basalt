@@ -286,7 +286,12 @@ int prompt_split(Context& context) {
                 const uint64_t need = images + (uint64_t) pstages.size() * (256ull << 20) +
                                       2ull * (uint64_t) pstages.size() * (uint64_t) hand_rows * (uint64_t) (g.hc * g.n_embd) *
                                           sizeof(float);
-                const uint64_t keep = basalt::platform::ram_reserve();
+                // (the reserve may sit where a pin cannot: only the rest of it is kept in the pinnable RAM)
+                basalt::platform::HostMemory hm;
+                const uint64_t reserve = basalt::platform::ram_reserve();
+                const uint64_t keep = basalt::platform::host_available_memory(hm)
+                                          ? basalt::core::pinned_floor(reserve, reserve, basalt::platform::unpinnable(hm))
+                                          : reserve;
                 const uint64_t avail = basalt::platform::pinnable_memory() + basalt::core::host_plan_bytes();
                 if (avail < need + keep) {
                     char why[160];

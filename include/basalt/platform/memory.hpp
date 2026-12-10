@@ -196,6 +196,9 @@ struct HostMemory {
     uint64_t cgroup_free = ~uint64_t{0};
 };
 
+/// The RAM a page-locked allocation cannot take of `m`: available less pinnable (the CMA pageblocks).
+inline uint64_t unpinnable(const HostMemory& m) { return m.available > m.pinnable ? m.available - m.pinnable : 0; }
+
 /// This reads `meminfo`, `self_cgroup` and the cgroup tree under `cgroup_root` (the parameters are for tests; an
 /// empty one is the system's own file, see platform::meminfo_path - and on a system with none, the OS's available-RAM
 /// reading is the whole answer and no container limit is tighter than it).  A v1 memory controller line wins over the unified line (the hybrid layout): v1 reads
@@ -227,8 +230,9 @@ inline constexpr uint64_t kDefaultRamReserveBytes = 2ull << 30;
 /// chunk is sized to stay within it).
 inline constexpr uint64_t kPromptFileReadBytes = 3584ull << 20;
 
-/// The RAM a page-locked or fully resident allocation may take now: HostMemory::pinnable (`available` when it is not
-/// `pinned`) less ram_reserve().  `known` is false when the OS gives no reading (nothing is refused then).
+/// The RAM a page-locked or fully resident allocation may take now: `available` less ram_reserve(), and when it is
+/// `pinned` no more than HostMemory::pinnable (the reserve is RAM for movable pages, which may sit where a pin cannot).
+/// `known` is false when the OS gives no reading (nothing is refused then).
 uint64_t ram_budget(bool* known = nullptr, bool pinned = true);
 
 /// Polls available_memory() until `stop_memory_watchdog`.  Below `floor_bytes` it prints a `basalt error:` line and

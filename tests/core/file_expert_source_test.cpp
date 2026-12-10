@@ -623,11 +623,13 @@ void test_host_memory() {
     const uint64_t avail = available_memory();
     require(host_available_memory(m) && avail > 0 && avail <= m.available + GiB && m.available <= avail + GiB,
             "available_memory() is not the host reading");
-    // ram_budget() and pinnable_memory() take the pinnable reading
+    // pinnable_memory() takes the pinnable reading; ram_budget() the available RAM less the reserve, no more than that
+    // (the reserve may sit where a pin cannot)
     bool known = false;
     const uint64_t pinnable = pinnable_memory(), budget = ram_budget(&known), reserve = ram_reserve();
-    const uint64_t want = pinnable > reserve ? pinnable - reserve : 0;
-    require(host_available_memory(m) && pinnable <= m.pinnable + GiB && m.pinnable <= pinnable + GiB && known &&
+    require(host_available_memory(m), "this machine's RAM");
+    const uint64_t want = std::min(pinnable, m.available > reserve ? m.available - reserve : 0);
+    require(pinnable <= m.pinnable + GiB && m.pinnable <= pinnable + GiB && known &&
                 budget <= want + GiB && want <= budget + GiB,
             "ram_budget() or pinnable_memory() is not the pinnable reading");
     // ram_budget(.., false), for memory that is not pinned, takes the available reading

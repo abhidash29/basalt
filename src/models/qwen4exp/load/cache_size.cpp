@@ -233,7 +233,9 @@ int cache_size(Context& context) {
             basalt::platform::HostMemory hm;
             pf.ram_known = basalt::platform::host_available_memory(hm);
             pf.pinnable = hm.pinnable;
-            pf.ram_reserve = basalt::core::plan_reserve(basalt::platform::ram_reserve());
+            // the reserve may sit where a pin cannot: only the rest of the floor is held in the pinnable RAM
+            pf.ram_reserve = basalt::core::pinned_floor(basalt::core::plan_reserve(basalt::platform::ram_reserve()),
+                                                        basalt::platform::ram_reserve(), basalt::platform::unpinnable(hm));
             if (o.prompt_cache > 0) {
                 uint64_t bytes = 0;
                 std::vector<uint64_t> parts;

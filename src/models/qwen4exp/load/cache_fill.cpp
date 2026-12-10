@@ -92,9 +92,16 @@ int cache_fill(Context& context) {
             cache_bytes_now = std::min(cache_bytes_now, expert_total_bytes);
             const uint64_t vram = cuda0_fixed_bytes + cache_bytes_now;
             uint64_t outside = expert_total_bytes - cache_bytes_now;   // the experts no cache on the primary holds
+            // a pinned copy leaves only the floor's page-locked part in the pinnable RAM: the reserve may sit where a pin
+            // cannot
+            basalt::platform::HostMemory now;
+            const bool now_known = o.resident_pin && basalt::platform::host_available_memory(now);
+            const uint64_t floor = std::max(o.resident_headroom, basalt::core::plan_reserve(basalt::platform::ram_reserve()));
             uint64_t ram = basalt::core::ram_tier_room(
-                o.resident_pin ? std::min(*free_ram, basalt::platform::pinnable_memory()) : *free_ram,
-                std::max(o.resident_headroom, basalt::core::plan_reserve(basalt::platform::ram_reserve())), o.resident_pin);
+                o.resident_pin ? std::min(*free_ram, now_known ? now.pinnable : basalt::platform::pinnable_memory()) : *free_ram,
+                now_known ? basalt::core::pinned_floor(floor, basalt::platform::ram_reserve(), basalt::platform::unpinnable(now))
+                          : floor,
+                o.resident_pin);
             if (o.resident_cpu_experts && (o.resident_budget > 0 || o.resident_soft)) {
                 const uint64_t margin = 256ull << 20;
                 ram = ram > margin ? ram - margin : 0;
