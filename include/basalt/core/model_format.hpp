@@ -34,7 +34,8 @@
 //
 // External sections: meta.external maps a section name to a byte range of another file,
 // {"<name>": {"file", "offset", "bytes", "sha256"}}, the file relative to the pack's folder unless absolute.  Packs that
-// hold the same bytes (an n-gram table, `ngram`) share one file; a tensor record names the section as usual.
+// hold the same n-gram table share one file; a tensor record names the section as usual.  Only `ngram` and `engram`
+// may be external, as other loaders read their sections from the pack itself.
 #include <cstdint>
 
 namespace basalt::core {

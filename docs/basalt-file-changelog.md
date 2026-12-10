@@ -51,7 +51,8 @@ download or any re-quantizing.
   plain, and a pack without it runs plain on any engine.
 - **Added `meta.external`, optional, no version change:** a section held in another file (`file` relative to the pack's
   folder, `offset`, `bytes`, `sha256`), so packs of the same n-gram table share one file. A tensor record names it with
-  `section`. An engine from before it refuses such a pack: the tensor names a missing section.
+  `section`. Only `ngram` and `engram` may be external. An engine from before it refuses such a pack: the tensor names a
+  missing section.
 - **Trimmed `meta`:** no `sampling` (the server reads the GGUF metadata's `general.sampling.*` keys), no `profile` or
   `hc8` records and no converter revision, provenance that changed whenever a section was replaced.
 

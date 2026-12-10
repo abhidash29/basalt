@@ -80,7 +80,7 @@ bool NativeHead::load(const std::vector<std::string>& shards, const ModelFile& m
         }
         const uint64_t bytes = basalt::kernels::native_mmvq_weight_bytes((int) tensor->type, (int) n_in, (int) n_out);
         const uint64_t payload = gguf.file_size() - gguf.data_start();
-        if (tensor->offset > payload || bytes > payload - tensor->offset) {
+        if (!tensor->file.empty() || tensor->offset > payload || bytes > payload - tensor->offset) {
             err = "native head: truncated output.weight payload";
             return false;
         }
@@ -247,7 +247,7 @@ bool NativeEmbed::load(const std::vector<std::string>& shards, int64_t n_embd, i
         row_ = basalt::kernels::iq_row_bytes((int) t->type, n_embd);
         bytes_ = (uint64_t) row_ * (uint64_t) n_vocab;
         // the table is copied out of the mapping below: a truncated shard must be an error, not a read past EOF
-        if (!model.in_bounds(*t, at) || basalt::tensor_payload_bytes(*t) != bytes_) {
+        if (!t->file.empty() || !model.in_bounds(*t, at) || basalt::tensor_payload_bytes(*t) != bytes_) {
             err = "native embedding: token_embd.weight's payload is truncated or not " + std::to_string(bytes_) +
                   " B (" + gguf.path() + ")";
             bytes_ = 0;

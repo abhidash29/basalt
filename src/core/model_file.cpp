@@ -394,6 +394,11 @@ bool ModelFile::add_external_sections(std::string& err) {
             err = path_ + ": meta.external names " + name + ", which is a section of the file";
             return false;
         }
+        // only an n-gram table may live elsewhere: other loaders read their sections from this file
+        if (name != "ngram" && name != "engram") {
+            err = path_ + ": meta.external names " + name + ", which cannot be in another file";
+            return false;
+        }
         const std::string& f = file->s;
         const bool absolute = f[0] == '/' || f[0] == '\\' || (f.size() > 1 && f[1] == ':');
         Section s;

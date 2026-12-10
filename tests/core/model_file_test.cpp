@@ -357,6 +357,7 @@ int main() {
             {R"({"ngram":{"file":"../missing.gguf","offset":0,"bytes":8}})", "cannot be opened"},
             {R"({"ngram":{"file":"../shared.gguf","offset":192,"bytes":10881}})", "which holds"},
             {R"({"gguf":{"file":"../shared.gguf","offset":0,"bytes":8}})", "a section of the file"},
+            {R"({"dense":{"file":"../shared.gguf","offset":0,"bytes":8}})", "cannot be in another file"},
             {R"({"ngram":{"file":"../shared.gguf","offset":0,"bytes":0}})", "malformed"},
             {R"({"ngram":{"offset":0,"bytes":8}})", "malformed"},
         };

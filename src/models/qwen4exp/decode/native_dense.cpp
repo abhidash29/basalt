@@ -270,6 +270,9 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     tensor.shape[0] != (uint64_t) ref.ne0 || tensor.shape[1] != (uint64_t) ref.ne1) {
                     err = "native dense: incompatible matrix " + tensor.name; return false;
                 }
+                if (!tensor.file.empty()) {
+                    err = "native dense: " + tensor.name + " is in another file"; return false;
+                }
                 const auto bytes = basalt::kernels::native_mmvq_weight_bytes(
                     tensor.type, (int) ref.ne0, (int) ref.ne1);
                 void* where = nullptr;
