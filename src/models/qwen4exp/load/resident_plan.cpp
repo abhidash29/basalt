@@ -113,8 +113,6 @@ int resident_plan(Context& context) {
         // the GDN mixer split loads the first peer's key heads after its tier is filled, beside its prompt buffers
         int d0 = 0;
         cudaGetDevice(&d0);
-        // the RAM copy, when it is registered after the start's pass, maps itself on each card then
-        const uint64_t pin_map = basalt::core::pin_mapping_bytes(context.src->pin_pending());
         const uint64_t first_keep = (uint64_t) peer_split_bytes(d0) + peer_prompt_bytes();
         TierPeers::Open in;
         in.profile = &profile;
@@ -127,8 +125,8 @@ int resident_plan(Context& context) {
         in.n_embd = g.n_embd;
         in.n_ff = g.n_ff;
         in.reserve = (uint64_t) std::max(o.peer_reserve_mib, 128) << 20;
-        in.keep = [pin_map, first_keep](size_t card) -> uint64_t {
-            return ((card == 1 ? first_keep : 0) + pin_map + (1 << 20) - 1) >> 20 << 20;   // whole MiB
+        in.keep = [first_keep](size_t card) -> uint64_t {
+            return ((card == 1 ? first_keep : 0) + (1 << 20) - 1) >> 20 << 20;   // whole MiB
         };
         // the prompt stages, when the split is still wanted with its stages laid out (prompt_split cuts their layers)
         in.stages = context.split_want != nullptr && *context.split_want && context.pstages != nullptr && !context.pstages->empty();

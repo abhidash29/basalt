@@ -63,7 +63,9 @@ Check a real pack with `model_registry_test PACK`, which prints the model and qu
   `plan` instead when a cache or tier sizes itself from the memory they leave. `core/ram_load` allocates and pins the RAM tier:
   `plan` allocates it, the pass gives it its pages as it reads into it, and it is pinned once its reads have landed (in
   `attach`, or as a step of the plan, `LoadPlan::after_reads`, when the pass copies from it), so a start holds no RAM before
-  its bytes arrive; a tier sized before that pin leaves the VRAM the pin maps on its card free (`pin_mapping_bytes`);
+  its bytes arrive; a tier sized before that pin leaves the VRAM the pin maps on its card free (`pin_mapping_bytes`).
+  Qwen4's file copy (`FileExpertSource`) is pinned in `plan`, before its reads: a long-term pin faults its pages in
+  outside Linux's CMA pageblocks, where pinning landed pages would first migrate them out;
   a peer's prompt stages take the shared `core::PromptStage` and its start lines (`basalt/core/prompt_stage.hpp`).
 - Conversations: `save_cells` and `restore_cells` give the RAM and disk tiers what they need.
 - Several GPUs: `ModelAdapter::gpu_modes()` states the most cards each `gpu-mode` takes (0: not run; the shared code refuses it

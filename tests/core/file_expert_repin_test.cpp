@@ -93,17 +93,14 @@ int run() {
             const int32_t slot = cache.admit(l, e);
             require(slot >= 0 && cache.fill_slot_blocking(slot, src.blob(l, e), err, (int64_t) blob), "cache fill " + err);
         }
-    // planned, the copy holds no pinned or locked page: it takes its RAM as the pass reads into it, and is pinned after
+    // planned, the copy is already pinned: the reads land in registered memory (a pin faults outside CMA pageblocks)
     LoadPlan reads;
     require(src.plan_cache_complement(reads, cache, err, true, {}, -1, 0), err);
-    require(src.pinned_bytes() == 0 && src.locked_bytes() == 0 &&
-                (src.complement_allocation_pinned() || !registered(src.blob(0, held))),
-            "pinned before its reads");
-    require(src.complement_allocation_pinned() || src.pin_pending() > 0, "the registration after the reads is pending");
+    require(src.complement_allocation_pinned() || !src.complement_pinned() || registered(src.blob(0, held)),
+            "registered before its reads");
     Loader loader;
     require(loader.run(reads, err), err);
     require(src.finish_complement(loader.unbuffered(), err), err);
-    require(src.pin_pending() == 0, "nothing is pending after the reads");
     if (!src.complement_pinned()) {
         std::puts("the driver did not register the copy: skipped");
         return 77;

@@ -799,16 +799,16 @@ bool FileExpertSource::plan_cache_complement(
         basalt::platform::advise_dontneed(fd_, file_off_, mapped_bytes_);
     }
 
-    // The copy is allocated here and given its pages by the reads that fill it; it is pinned once they have landed
-    // (pin_landed_complement), so the RAM it holds grows with the pass instead of being held for the whole of it.
+    // The copy is allocated here and pinned before the reads fill it (pin_complement): a long-term pin faults its pages
+    // in outside the CMA pageblocks, so nothing has to migrate and the copy keeps its huge pages.
     RamAllocation allocation;
     void* arena = nullptr;
     const uint8_t* host = nullptr;
-    bool register_arena = false;   ///< ordinary memory registered with the driver after its reads
+    bool register_arena = false;   ///< ordinary memory registered with the driver before its reads
     std::string note;
     // One alignment for both arena paths, so one call releases it whichever way it was chosen.
     constexpr size_t kArenaAlign = 2ull << 20;
-    auto release = [&]() {   // nothing is pinned or locked before the reads
+    auto release = [&]() {   // nothing is pinned or locked yet
         if (arena == nullptr) return;
         if (allocation.data()) allocation.reset();
         else basalt::platform::free_aligned(arena);
@@ -818,12 +818,8 @@ bool FileExpertSource::plan_cache_complement(
         basalt::log::info("basalt", "FileExpertSource: allocating %.2f GiB %s cache complement",
                      (double) bytes / 1073741824.0, pin ? "page-locked" : "pageable resident");
         if (pin) {
-            // Allocation-backed pins need no portable registration. Ordinary spans are registered after the read.
-            const bool huge = !pin_reaches_cma(bytes);
-            if (!huge)
-                basalt::log::info("basalt", "FileExpertSource: the complement reaches into the CMA pageblocks: base "
-                                            "pages, so its pin moves no huge page");
-            if (allocation.allocate(bytes, true, huge)) arena = allocation.data();
+            // Allocation-backed pins need no portable registration. Ordinary spans are registered before the reads.
+            if (allocation.allocate(bytes, true, /*huge=*/true)) arena = allocation.data();
             if (arena != nullptr) {
                 register_arena = true;
             } else {
@@ -881,9 +877,8 @@ bool FileExpertSource::plan_cache_complement(
             load_plan.add(it);
         }
     pending_complement_ = PendingComplement{0, false, note, pin, pin_t0, alloc_s, read_bytes, lend, n_slots,
-                                            lend_from_slot, additional_gpu_pairs.size(), arena != nullptr && pin,
+                                            lend_from_slot, additional_gpu_pairs.size(),
                                             register_arena, std::move(bounds)};
-    load_plan.after_reads([this](std::string&) { pin_landed_complement(); return true; });
     complement_arena_ = arena;
     complement_allocation_ = std::move(allocation);
     complement_host_ = host;
@@ -897,6 +892,7 @@ bool FileExpertSource::plan_cache_complement(
     complement_partial_ = false;
     complement_locked_ = 0;
     complement_lock_off_ = 0;
+    pin_complement();   // before the pass runs: its reads land in registered memory
     complement_lent_slots_ = lend ? n_slots - keep_from : 0;
     spare_free_.clear();
     {
@@ -911,10 +907,9 @@ bool FileExpertSource::plan_cache_complement(
     return true;
 }
 
-void FileExpertSource::pin_landed_complement() {
+void FileExpertSource::pin_complement() {
     PendingComplement& pc = pending_complement_;
-    if (!pc.pin_after_reads) return;
-    pc.pin_after_reads = false;
+    if (!pc.pin || complement_arena_ == nullptr) return;
     void* arena = complement_arena_;
     const uint64_t bytes = complement_bytes_;
     const uint8_t* device = nullptr;
@@ -964,18 +959,12 @@ void FileExpertSource::pin_landed_complement() {
     complement_lock_off_ = lock_off;
 }
 
-uint64_t FileExpertSource::pin_pending() const {
-    const PendingComplement& pc = pending_complement_;
-    return pc.pin_after_reads && pc.register_arena && !complement_allocation_.allocation_pinned()
-               ? complement_allocation_.capacity() : 0;
-}
-
 void FileExpertSource::release_complement() {
     if (complement_arena_ == nullptr) return;
     if (complement_allocation_.allocation_pinned()) complement_allocation_.reset();
     else if (pending_complement_.pinned_ok) (void) cudaFreeHost(complement_arena_);
     else {
-        if (complement_pin_limit_ > 0) {   // registered after the reads
+        if (complement_pin_limit_ > 0) {   // registered by pin_complement
             if (complement_slice_at_.empty()) (void) cudaHostUnregister(complement_arena_);
             else for (uint64_t off : complement_slice_at_) (void) cudaHostUnregister((uint8_t*) complement_arena_ + off);
         }
