@@ -515,6 +515,153 @@ def splice_ple(a) -> None:
     print(f"done: {len(job.rows)} sections, {out.stat().st_size / (1 << 30):.3f} GiB, {time.time() - job.t0:.1f} s -> {out}")
 
 
+NGRAM_TENSOR = "per_layer_token_embd.weight"
+NGRAM_SECTION = "ngram"
+NGRAM_ALIGN = 4096        # the shared file's data start: the table's rows at a page boundary, as in a pack
+
+
+def ngram_gguf_header(t: dict) -> bytes:
+    """A GGUF v3 header for a file that holds one tensor, the n-gram table `t` (a meta.tensors record), whose data
+    starts at NGRAM_ALIGN."""
+    def text(v: str) -> bytes:
+        b = v.encode()
+        return struct.pack("<Q", len(b)) + b
+    head = b"GGUF" + struct.pack("<IQQ", 3, 1, 1)
+    head += text("general.alignment") + struct.pack("<II", 4, NGRAM_ALIGN)
+    head += text(NGRAM_TENSOR) + struct.pack("<I", len(t["shape"]))
+    head += b"".join(struct.pack("<Q", int(d)) for d in t["shape"]) + struct.pack("<IQ", int(t["type_id"]), 0)
+    if len(head) > NGRAM_ALIGN:
+        die("the n-gram file's header is longer than its alignment")
+    return head + b"\0" * (NGRAM_ALIGN - len(head))
+
+
+def _hash_range(path: Path, offset: int, size: int) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        f.seek(offset)
+        left = size
+        while left > 0:
+            b = f.read(min(64 << 20, left))
+            if not b:
+                die(f"{path}: short read")
+            h.update(b)
+            left -= len(b)
+    return h.hexdigest()
+
+
+def splice_ngram_file(a) -> None:
+    """--splice PACK --ngram-file FILE --out NEW: PACK with its n-gram table moved to FILE, a GGUF holding the table
+    alone, which other packs of the same table share. FILE is written when it does not exist; an existing FILE must
+    hold the same table, byte for byte. NEW's gguf section keeps every other tensor's bytes, the table's record names
+    the external section `ngram` (meta.external: FILE relative to NEW's folder, the range and its SHA-256), and every
+    other section is copied byte for byte."""
+    src, out, nf = Path(a.splice), Path(a.out), Path(a.ngram_file)
+    if not src.is_file():
+        die(f"missing input: {src}")
+    if out.exists() and not a.force:
+        die(f"{out} exists (use --force to overwrite)")
+    base = ModelFile(str(src))
+    meta = json.loads(base.read("meta"))
+    if (meta.get("gguf_kv") or {}).get("general.architecture") != "qwen4exp":
+        die(f"{src} is no qwen4exp pack")
+    if meta.get("external"):
+        die(f"{src} has external sections already")
+    tens = meta["tensors"]
+    t = tens.get(NGRAM_TENSOR)
+    if t is None or t.get("section", "gguf") != "gguf":
+        die(f"{src} has no n-gram table in its gguf section")
+    g_off, g_size = base.section("gguf")
+    if any(r.get("section", "gguf") == "gguf" and r["offset"] + r["bytes"] > g_size for r in tens.values()):
+        die(f"{src}: meta.tensors runs past the gguf section")
+    t0 = time.time()
+    t_at, t_bytes = g_off + t["offset"], t["bytes"]
+    if nf.exists():
+        print(f"hashing the n-gram table of {src} ({t_bytes / (1 << 30):.2f} GiB)", flush=True)
+        digest = _hash_range(src, t_at, t_bytes)
+        from gguf_reader import GGUFFile
+        try:
+            g = GGUFFile(nf)
+        except (OSError, ValueError, struct.error) as e:
+            die(f"{nf}: {e}")
+        if len(g.tensors) != 1 or g.tensors[0].name != NGRAM_TENSOR or g.tensors[0].type_id != t["type_id"] \
+                or g.tensors[0].shape != [int(d) for d in t["shape"]] \
+                or nf.stat().st_size != g.data_start + g.tensors[0].offset + t_bytes:
+            die(f"{nf} does not hold {NGRAM_TENSOR} alone at {src}'s type and shape")
+        data_at = g.data_start + g.tensors[0].offset
+        print(f"hashing {nf}", flush=True)
+        if _hash_range(nf, data_at, t_bytes) != digest:
+            die(f"{nf} holds another table than {src}")
+        print(f"  {nf} holds the same table (sha256 {digest})", flush=True)
+    else:
+        head = ngram_gguf_header(t)
+        data_at = len(head)
+        part = nf.with_name(f".{nf.name}.partial")
+        print(f"writing {nf}", flush=True)
+        try:
+            with open(part, "xb") as f:
+                f.write(head)
+                h = hashlib.sha256()
+                with open(src, "rb") as s:
+                    s.seek(t_at)
+                    left = t_bytes
+                    while left > 0:
+                        b = s.read(min(64 << 20, left))
+                        if not b:
+                            die(f"{src}: short read")
+                        h.update(b)
+                        f.write(b)
+                        left -= len(b)
+                f.flush()
+                os.fsync(f.fileno())
+            digest = h.hexdigest()
+            os.link(part, nf)
+        finally:
+            part.unlink(missing_ok=True)
+        print(f"  {nf}: {nf.stat().st_size / (1 << 30):.3f} GiB, {time.time() - t0:.1f} s", flush=True)
+
+    order = sorted((n for n, r in tens.items() if n != NGRAM_TENSOR and r.get("section", "gguf") == "gguf"),
+                   key=lambda n: tens[n]["offset"])
+    partial, w = S.stage_pack(out)
+    job = Job(w)
+    ok = False
+    try:
+        print("writing sections:", flush=True)
+        for sec in base.names():
+            if sec == "meta":
+                continue
+            off, size = base.section(sec)
+            if sec != "gguf":
+                job.file(sec, src, off, size)
+                if w.entries[-1][3] != base.sections[sec][2]:
+                    die(f"section {sec}: the copy's SHA-256 differs from {src}'s")
+                continue
+            t1 = time.time()
+            offs = w.add_parts("gguf", [(str(src), g_off + tens[n]["offset"], tens[n]["bytes"]) for n in order],
+                               TENSOR_ALIGN)
+            job._report("gguf", w.entries[-1][2], time.time() - t1)
+        for n, o in zip(order, offs):
+            tens[n]["offset"] = o
+        t.update(section=NGRAM_SECTION, offset=0)
+        rel = os.path.relpath(nf.resolve(), out.resolve().parent)
+        meta["external"] = {NGRAM_SECTION: {"file": Path(rel).as_posix(), "offset": data_at, "bytes": t_bytes,
+                                            "sha256": digest}}
+        job.bytes("meta", json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        w.close()
+        ok = True
+    except S.ConvertError as e:
+        die(str(e))
+    finally:
+        if not ok:
+            try:
+                w.f.close()
+            except OSError:
+                pass
+            partial.unlink(missing_ok=True)
+    S.publish_pack(partial, out, a.force)
+    print(f"done: {len(job.rows)} sections, {out.stat().st_size / (1 << 30):.3f} GiB, {time.time() - job.t0:.1f} s -> {out}"
+          f" (the n-gram table in {nf})")
+
+
 def base_expert_layout(text: str) -> list[tuple[int, int, int, int, int]]:
     """A v5 / v6 `experts.layout` as (layer, gu_type, d_type, offset, blob_bytes) lines."""
     head = text.splitlines()[0] if text else ""
@@ -1962,6 +2109,10 @@ def main():
                     help="the PLE n-gram table's rows: iq4_nl (90 B/row, what the engine calls the model's own format "
                          "and 24 GiB smaller) or q8_0 (170 B/row, the default; the FP8 source is re-rounded either way); "
                          "with --splice PACK, --checkpoint DIR and --out: PACK with its table rounded again from DIR")
+    ap.add_argument("--ngram-file", metavar="FILE",
+                    help="with --splice PACK and --out: PACK with its n-gram table in FILE (a GGUF holding the table "
+                         "alone) instead of its gguf section, for packs that share the table; FILE is written if absent, "
+                         "else checked to hold the same bytes")
     ap.add_argument("--requant-dense-q6k", metavar="PACK.basalt",
                     help="copy PACK with its Q8_0 dense projections requantized to Q6_K")
     ap.add_argument("--checkpoint", metavar="DIR",
@@ -2017,6 +2168,12 @@ def main():
                 or a.dense_i8 or a.into or a.undo_dir or a.roll_back or a.dspark or a.dfly or a.gguf or a.sections_from:
             ap.error("--mtp takes --splice, --checkpoint and --out")
         splice_mtp(a)
+        return
+    if a.ngram_file:
+        if not a.splice or not a.out or a.checkpoint or a.one_copy or a.ple_q or a.head_i8 or a.hc_fp8 or a.drafter \
+                or a.dense_i8 or a.experts_mxfp8 or a.mtp or a.into or a.undo_dir or a.roll_back:
+            ap.error("--ngram-file takes --splice and --out")
+        splice_ngram_file(a)
         return
     if a.splice and a.one_copy:
         if a.head_i8 or a.drafter or a.hc_fp8 or a.dense_i8 or a.checkpoint or not a.out or a.into or a.undo_dir \
