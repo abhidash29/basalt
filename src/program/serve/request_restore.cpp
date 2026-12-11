@@ -262,16 +262,22 @@ Flow Request::restore() {
         // the image is held only until its cells are on the card: the RAM guard's floor, as for a park to disk. The same
         // floor admits the read that leaves the K/V in its files, which holds less still.
         const uint64_t floor = std::max<uint64_t>(runtime_.guard_floor, basalt::platform::ram_reserve());
+        // A model that can leave the K/V in its files reads the whole image only where its park would have captured it
+        // whole (park_current's floor, conversation-cache-min-free-mib): below that the read streams, as the write did.
+        const bool streams = disk_kv_in_files(false);
+        const uint64_t whole_floor = streams ? std::max({floor, (uint64_t) runtime_.o.conversation_cache_min_free_mib << 20,
+                                                         runtime_.disk_floor})
+                                             : floor;
         const auto t0 = Clock::now();
         basalt::core::SavedConversation image;
         std::string de;
-        // Short of RAM for the image: give the mapped experts view back and read the RAM again before the request is
-        // sent back to a re-read. Windows keeps a mapped view's read pages in the process and does not count them as
-        // available, although the OS can reclaim them, and the RAM guard gives that view back only within 1 GiB of its
-        // floor, far below what a long conversation's image needs.
+        // Short of RAM for the image, with no streamed read to fall back on: give the mapped experts view back and read
+        // the RAM again before the request is sent back to a re-read. Windows keeps a mapped view's read pages in the
+        // process and does not count them as available, although the OS can reclaim them, and the RAM guard gives that
+        // view back only within 1 GiB of its floor, far below what a long conversation's image needs.
         basalt::core::Admission why;
-        bool admitted = runtime_.capture_admit(need, floor, &why);
-        if (!admitted) {
+        bool admitted = runtime_.capture_admit(need, whole_floor, &why);
+        if (!admitted && !streams) {
             basalt::platform::ram_guard_reclaim_now();
             basalt::platform::release_free_heap();
             admitted = runtime_.capture_admit(need, floor, &why);
