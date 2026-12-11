@@ -470,6 +470,10 @@ public:
     /// An elastic KV's ceiling (core/elastic_kv.hpp): the positions the session can back before the expert cache would go below
     /// the slots a prompt chunk needs; -1 without an elastic KV.
     virtual int64_t kv_ceiling() { return -1; }
+    /// Between requests, once the server has parked what it parks: one step of the model's own idle work (such as
+    /// growing its RAM copy), short enough that a request arriving waits for at most one.  0: nothing to do until the
+    /// next request; 1: not now, ask again in a second; 2: a step was done, ask again at once.
+    virtual int idle_step() { return 0; }
     /// True when an elastic-KV session backs cells past its start base.
     virtual bool kv_above_base() const { return false; }
     /// Trim an elastic KV down to at least `keep` positions (0: down to its start base) and return freed VRAM to the expert

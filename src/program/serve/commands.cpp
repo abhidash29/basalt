@@ -223,6 +223,13 @@ Flow Runtime::dispatch() {
             prefault_during_idle();
             if (!parking) break;
         }
+        // the model's idle work (the RAM top-up): one step at a time, so a line waits for at most one
+        for (int step = 0; !asleep && !got && (step = idle_step()) != 0;) {
+            if (step == 2) { got = try_next_line(line); continue; }
+            const int r = next_idle_line(1000);
+            if (r < 0) { basalt::log::info("basalt serve", "input pipe closed"); return Flow::quit; }
+            got = r == 1;
+        }
         if (!got && next_idle_line(-1) < 0) { basalt::log::info("basalt serve", "input pipe closed"); return Flow::quit; }
     }
     finish_park_prefault(true);

@@ -486,6 +486,7 @@ public:
         }
         return false;
     }
+    int idle_step() override { return sessions_[0]->idle_step(); }
     // a model with an elastic KV: its ceiling as an INFO line whenever it moves (the server reports it in /v1/status)
     int64_t kv_ceiling_sent_ = -1;
     void kv_ceiling_note() override {

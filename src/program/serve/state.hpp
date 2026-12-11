@@ -183,6 +183,9 @@ public:
     virtual size_t spill_to_disk(bool at_exit, size_t limit) = 0;
     virtual bool park_idle_engine(std::string& e) = 0;
     virtual void kv_ceiling_note() {}   // a model with an elastic KV sends its ceiling again when it moves
+    /// Idle work of the model's own, once parking is done (ModelSession::idle_step): 0 none until the next request,
+    /// 1 ask again in a second, 2 a step was done (ask again at once unless a line came).
+    virtual int idle_step() { return 0; }
     // ---- the console's figures (console_stats.hpp), once the server sends STATS
     ConsoleStats stats{};
     /// The model's expert counts so far (none for a dense model).
