@@ -72,13 +72,14 @@ Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`.
 
 ### Known failures: sm_120 main card + sm_86 peer, `-DBASALT_MODELS=qwen4exp -DPEER_AMPERE=ON`
 
-Measured with an RTX 5070 Ti and an RTX 3060. These 13 fail on the atlas branch whether or not a change is applied, so
+Measured with an RTX 5070 Ti and an RTX 3060. These 14 fail on the atlas branch whether or not a change is applied, so
 they are not regressions. Compare a change against the same list.
 
-- With both cards visible, six tests launch main-card kernels on the sm_86 card ("no kernel image is available for
+- With both cards visible, seven tests launch main-card kernels on the sm_86 card ("no kernel image is available for
   execution on the device", or "shared-memory opt-in failed"). They pass, or skip, with only the Blackwell card visible
   (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<its index>`): `prompt_split_state_test`, `window_gemm_two_gpu`
-  (skips), `gdn_head_split_parity`, `gdn_chunk_parity`, `cvec_parity`, `prefill_fp4_test`.
+  (skips), `gdn_head_split_parity`, `gdn_chunk_parity`, `cvec_parity`, `prefill_fp4_test`, and `peer_tile_parity`
+  (0.7.3: it runs the 16-bit tiles on device 1, which the engine gives only a Blackwell peer).
 - These also fail with only the Blackwell card visible:
   - `hc8_parity`: "FAIL: row slices".
   - `mid_chain_hold`, `mid_chain_hold_abort`: the kernel ends while the test holds an SM ("1 unexpected" / "2 unexpected").
