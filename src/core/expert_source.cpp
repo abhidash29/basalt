@@ -878,7 +878,7 @@ bool FileExpertSource::plan_cache_complement(
         }
     pending_complement_ = PendingComplement{0, false, note, pin, pin_t0, alloc_s, read_bytes, lend, n_slots,
                                             lend_from_slot, additional_gpu_pairs.size(),
-                                            register_arena, std::move(bounds)};
+                                            register_arena, std::move(bounds), headroom_bytes};
     complement_arena_ = arena;
     complement_allocation_ = std::move(allocation);
     complement_host_ = host;
@@ -1018,6 +1018,31 @@ const uint8_t* FileExpertSource::host_at(uint64_t off, uint64_t bytes) const {
     }
     return top_arena_ != nullptr && o2 <= top_bytes_ && bytes <= top_bytes_ - o2 ? (const uint8_t*) top_arena_ + (size_t) o2
                                                                                  : nullptr;
+}
+
+int64_t FileExpertSource::recount_lent_slots(const std::vector<int32_t>& slot_of) {
+    const PendingComplement& pc = pending_complement_;
+    if (!complement_ready_ || !pc.lend || pc.lend_from_slot < 0 || pc.lend_from_slot >= pc.n_slots)
+        return complement_lent_slots_;
+    std::vector<size_t> held_by((size_t) pc.n_slots, SIZE_MAX);   // slot -> the expert in it
+    for (size_t i = 0; i < slot_of.size() && i < complement_offsets_.size(); ++i)
+        if (slot_of[i] >= 0 && slot_of[i] < pc.n_slots) held_by[(size_t) slot_of[i]] = i;
+    int64_t s = pc.n_slots;   // a loan takes the last slots, so only an unbroken run from the end counts
+    while (s > pc.lend_from_slot) {
+        const size_t i = held_by[(size_t) (s - 1)];
+        if (i != SIZE_MAX && complement_offsets_[i] == kNoComplement) break;
+        --s;
+    }
+    complement_lent_slots_ = pc.n_slots - s;
+    return complement_lent_slots_;
+}
+
+uint64_t FileExpertSource::room_above_load_floor(uint64_t margin) const {
+    if (!complement_ready_) return 0;
+    basalt::platform::HostMemory hm;
+    if (!basalt::platform::host_available_memory(hm)) return 0;
+    const bool pin = pending_complement_.pin;
+    return ram_tier_room(pin ? hm.pinnable : hm.available, pending_complement_.headroom + margin, pin);
 }
 
 // Main thread only, between requests, after wait_commit / apply_pending / xq_drain: no pool, keep-alive or read-ahead

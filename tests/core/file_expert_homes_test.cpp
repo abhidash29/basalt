@@ -1,5 +1,6 @@
 // RAM homes of the resident expert copy (--vram-elastic): taking, releasing, reclaiming and compacting them after an
-// adaptive swap has happened, the refusals while an exchange is in flight, and the RAM reserve.  A synthetic expert
+// adaptive swap has happened, the refusals while an exchange is in flight, and the RAM reserve.  Homes over the prompt
+// path's lend region (--ram-top-up): the lend region's count of slots with a RAM copy, counted again.  A synthetic expert
 // file and a small GPU expert cache; needs a CUDA device (exits 77 without one).
 #include "basalt/core/expert_cache.hpp"
 #include "basalt/core/expert_source.hpp"
@@ -42,9 +43,10 @@ struct TempDirectory {
     }
 };
 
-int run() {
-    constexpr int64_t layers = 2, experts = 128, held = 50;   // the GPU cache holds experts [0, held) of each layer
-    TempDirectory dir;
+constexpr int64_t layers = 2, experts = 128, held = 50;   // the GPU cache holds experts [0, held) of each layer
+
+// The synthetic expert file in `dir` and its layout; the blob size.
+uint64_t write_experts(const TempDirectory& dir) {
     basalt::kernels::cpu::NativeFmt fmt;
     std::string err;
     require(basalt::kernels::cpu::native_fmt(GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ4_NL, 2560, 640, fmt, err), err);
@@ -63,17 +65,30 @@ int run() {
         require((bool) out, "could not write the synthetic experts");
     }
     require(basalt::kernels::cpu::expert_layout_load_text(text.str(), layers, experts, err, 2560, 640), err);
+    return blob;
+}
 
-    FileExpertSource src;
+// Opens the file and fills the cache with experts [0, held) of each layer: slot l * held + e.
+void open_filled(const TempDirectory& dir, uint64_t blob, FileExpertSource& src, ExpertCache& cache) {
+    std::string err;
     require(src.open(FileRange((dir.path / "experts.bin").string()), layers, experts, err), err);
-    ExpertCache cache;
     require(cache.open_sized(std::vector<int64_t>((size_t) (layers * held), (int64_t) blob), layers, experts, err), err);
     for (int64_t l = 0; l < layers; ++l)
         for (int64_t e = 0; e < held; ++e) {
             const int32_t slot = cache.admit(l, e);
             require(slot >= 0 && cache.fill_slot_blocking(slot, src.blob(l, e), err, (int64_t) blob), "cache fill " + err);
         }
+}
+
+int run() {
+    TempDirectory dir;
+    const uint64_t blob = write_experts(dir);
+    std::string err;
+    FileExpertSource src;
+    ExpertCache cache;
+    open_filled(dir, blob, src, cache);
     require(src.pin_cache_complement(cache, err, false, {}, -1, 0), err);
+    require(src.lend_from_slot() == -1 && src.recount_lent_slots({}) == 0, "no lend region, nothing to count");
     require(src.reserve_exchanges(4, err), err);
 
     // an adaptive swap lands: from here the exchange table stays allocated (the case a plain emptiness guard misses)
@@ -142,6 +157,51 @@ int run() {
     return 0;
 }
 
+// The lend region is slots [30, 100): layer 0's experts 30..49 and layer 1's 0..49, all kept in RAM too.  An expert
+// with no copy in its last slot breaks the run of held slots from the end; a home for it mends it.
+int run_lend() {
+    constexpr int64_t lend_from = 30, n_slots = layers * held;
+    TempDirectory dir;
+    const uint64_t blob = write_experts(dir);
+    std::string err;
+    FileExpertSource src;
+    ExpertCache cache;
+    open_filled(dir, blob, src, cache);
+    require(src.pin_cache_complement(cache, err, false, {}, lend_from, 0), err);
+    require(src.lend_from_slot() == lend_from && src.lend_end_slot() == n_slots, "the lend region's bounds");
+    require(src.resident_lent_slots() == n_slots - lend_from, "every lend slot keeps a RAM copy at the load");
+    require(src.has_resident(0, lend_from) && !src.has_resident(0, lend_from - 1), "the copy starts at the lend region");
+    std::vector<int32_t> slot_of((size_t) (layers * experts));
+    for (int64_t l = 0; l < layers; ++l)
+        for (int64_t e = 0; e < experts; ++e) slot_of[(size_t) (l * experts + e)] = cache.slot_of(l, e);
+    require(src.recount_lent_slots(slot_of) == n_slots - lend_from, "the count again matches the load's");
+
+    // (0, 5), with no copy, now sits in slot 95 in place of (1, 45): only slots 96..99 are held from the end
+    std::vector<int32_t> moved = slot_of;
+    moved[(size_t) (1 * experts + 45)] = -1;
+    moved[(size_t) (0 * experts + 5)] = 95;
+    require(src.recount_lent_slots(moved) == 4, "a lend slot without a copy ends the run");
+    require(src.resident_lent_slots() == 4, "resident_lent_slots follows the count");
+    std::vector<uint8_t*> dst;
+    require(src.homes_take({{0, 5}}, err, dst) && dst.size() == 1, "homes_take: " + err);
+    std::copy(src.blob(0, 5), src.blob(0, 5) + blob, dst[0]);   // (the file's bytes: no copy yet)
+    src.homes_commit();
+    require(src.has_resident(0, 5) && src.equals_file(0, 5, src.blob(0, 5)), "the lend expert's home reads its bytes");
+    require(src.recount_lent_slots(moved) == n_slots - lend_from, "the home mends the run");
+
+    // a slot with no expert in it lends nothing to read back
+    std::vector<int32_t> empty_last = slot_of;
+    empty_last[(size_t) (1 * experts + 49)] = -1;
+    require(src.recount_lent_slots(empty_last) == n_slots - lend_from, "an empty slot counts as held");
+
+    // the room above the load's floor shrinks by the margin and is 0 under a floor above the RAM
+    const uint64_t room = src.room_above_load_floor(0), less = src.room_above_load_floor(1ull << 30);
+    require(less <= room && (room < (1ull << 30) || room - less >= (1ull << 30) * 36 / 37 - (64ull << 20)),
+            "the margin comes off the room");
+    require(src.room_above_load_floor(~0ull >> 2) == 0, "no room under a floor above the RAM");
+    return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -151,7 +211,8 @@ int main() {
         return 77;
     }
     try {
-        const int rc = run();
+        int rc = run();
+        if (rc == 0) rc = run_lend();
         if (rc == 0) std::puts("file_expert_homes_test: PASS");
         return rc;
     } catch (const std::exception& e) {

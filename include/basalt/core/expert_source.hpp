@@ -300,6 +300,16 @@ public:
     bool repin_finish(std::string& err);
     /// Lend-region slots whose experts the compact copy holds (the last ones of the cache).
     int64_t resident_lent_slots() const { return complement_lent_slots_; }
+    /// The prompt path's lend region as the load planned it: its first slot (-1: none) and the cache's slots then.
+    int64_t lend_from_slot() const { return pending_complement_.lend ? pending_complement_.lend_from_slot : -1; }
+    int64_t lend_end_slot() const { return pending_complement_.lend ? pending_complement_.n_slots : 0; }
+    /// Counts resident_lent_slots again once homes have been added (--ram-top-up): the lend region's slots, from the
+    /// last one down, whose experts the copy holds.  `slot_of[layer * n_expert + expert]` is the slot holding that
+    /// expert (negative: none); a slot no expert is in counts as held, since lending it reads nothing.
+    int64_t recount_lent_slots(const std::vector<int32_t>& slot_of);
+    /// The RAM above the floor the load sized the copy against (its headroom, read as the load read it: the pinnable
+    /// RAM for a page-locked copy) and `margin` beside it, less the driver's tracking of new pages.  0 without a copy.
+    uint64_t room_above_load_floor(uint64_t margin) const;
 
     // ---- the resident RAM mode and the adaptive tier.  A swap puts `in` (held here) into a GPU slot and evicts
     // `out` (held only by that slot).  Before the slot is overwritten the caller copies it back into an exchange
@@ -474,6 +484,7 @@ private:
         size_t additional_gpu = 0;
         bool register_arena = false;    ///< by a registration with the driver (else a working-set lock)
         std::vector<uint64_t> bounds;   ///< where a refused registration may be cut
+        uint64_t headroom = 0;          ///< the RAM the load's sizing left free (room_above_load_floor)
     } pending_complement_;
     /// Pins the planned copy before its reads: registered (mapped) where the driver takes it, the rest locked in the
     /// working set. A long-term pin faults the pages it finds missing in outside the CMA pageblocks, so registering the
