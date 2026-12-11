@@ -561,6 +561,44 @@ int stall_parse_cases() {
     std::printf("stall reading here: %s (some %.2f, full %.2f)\n", live.known ? "known" : "none", live.some, live.full);
     return fail;
 }
+// The vmstat file's swap-in counts: pswpin and zswpin summed, the look-alike lines left out
+int swap_in_cases() {
+    using namespace basalt::platform;
+    const uint64_t both = parse_swap_ins("pswpin 120\npswpout 900\nzswpin 35\nzswpout 70\nzswpwb 4\n");
+    const uint64_t one = parse_swap_ins("pgfault 7\npswpin 9");
+    const uint64_t none = parse_swap_ins("pswpout 5\n");
+    const int fail = both != 155 || one != 9 || none != 0;
+    std::printf("swap-ins parse: both %llu, pswpin alone %llu, none %llu%s\n", (unsigned long long) both,
+                (unsigned long long) one, (unsigned long long) none, fail ? "   <-- WRONG" : "");
+    std::printf("swap-ins here: %llu\n", (unsigned long long) swap_ins());
+    return fail;
+}
+// The quiet run: it starts at the second reading, and a swap-in, a stall or a guard below Ok ends it
+int quiet_clock_cases() {
+    using namespace basalt::platform;
+    const MemoryStalls calm{true, 0.2, 0.0}, busy{true, 3.0, 0.5}, none{};
+    QuietRamClock q;
+    struct Step { int64_t now; RamLevel level; MemoryStalls st; uint64_t swaps; uint64_t want; const char* what; };
+    const Step steps[] = {
+        {0, RamLevel::Ok, calm, 10, 0, "first reading: no swap count yet"},
+        {1000, RamLevel::Ok, calm, 10, 0, "second reading starts the run"},
+        {5000, RamLevel::Ok, calm, 10, 4000, "quiet for 4 s"},
+        {6000, RamLevel::Ok, calm, 12, 0, "a swap-in ends it"},
+        {7000, RamLevel::Ok, none, 12, 0, "no stall reading: the run starts again"},
+        {9000, RamLevel::Ok, none, 12, 2000, "quiet for 2 s"},
+        {10000, RamLevel::Ok, busy, 12, 0, "stalls end it"},
+        {11000, RamLevel::Ok, calm, 12, 0, "calm again"},
+        {12000, RamLevel::Low, calm, 12, 0, "the guard below Ok ends it"},
+    };
+    int fail = 0;
+    for (const Step& s : steps) {
+        const uint64_t got = q.update(s.now, s.level, s.st, s.swaps);
+        const bool bad = got != s.want;
+        std::printf("quiet clock %-44s -> %llu ms%s\n", s.what, (unsigned long long) got, bad ? "   <-- WRONG" : "");
+        fail |= bad;
+    }
+    return fail;
+}
 // The stop's error: the floor it fell under, and the budget flag only when the engine's own growth took the RAM
 int stop_message_cases() {
     using namespace basalt::platform;
@@ -1003,7 +1041,7 @@ int working_set_ledger_cases() {
 int main() {
     int fail_keeps = file_cache_keeps_cases() | ram_reserve_cases() | read_ahead_cases() | drop_view_cases() |
                     working_set_ledger_cases() | guard_reclaim_cases() | reclaim_due_cases() | exhausted_message_cases() | ram_level_cases() |
-                    admit_wait_cases() | guard_pause_cases() | stall_parse_cases() | stop_message_cases() |
+                    admit_wait_cases() | guard_pause_cases() | stall_parse_cases() | swap_in_cases() | quiet_clock_cases() | stop_message_cases() |
 #if !defined(_WIN32)
                     memlock_limit_cases() |
 #endif

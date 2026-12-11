@@ -302,6 +302,11 @@ struct MemoryStalls {
 MemoryStalls memory_stalls();
 /// The `some` and `full` lines' avg10 of a pressure file's text; `known` false when either is missing.
 MemoryStalls parse_memory_stalls(const std::string& text);
+/// Pages read back in from swap since the boot (Linux: /proc/vmstat's pswpin and zswpin, the compressed swap's);
+/// 0 where the OS keeps no count.  A count that moves means something on the box is paging in.
+uint64_t swap_ins();
+/// The pswpin and zswpin counts of a vmstat file's text, summed (0 for a line that is missing).
+uint64_t parse_swap_ins(const std::string& text);
 
 /// How long the reading must stay below the guard's floor, where the OS gives no stall reading, before that counts as
 /// critical: the span the stall shares are averaged over, so a brief dip is judged as it is where the OS shows stalls.
@@ -331,6 +336,29 @@ inline RamLevel ram_level(uint64_t avail, uint64_t floor, uint64_t hard, const M
     if (!stalls.known) return below_ms >= kRamSustainedMs ? RamLevel::Critical : RamLevel::Low;
     return stalls.some >= kStallSomePct || stalls.full >= kStallFullPct ? RamLevel::Critical : RamLevel::Low;
 }
+
+/// The stall share (`some`, avg10) under which the box counts as quiet for work that only takes RAM while it is idle.
+inline constexpr double kQuietStallSomePct = 1.0;
+
+/// How long the box has been quiet, from readings taken now and then (`now_ms` on any steady clock): the guard at
+/// RamLevel::Ok, the stall share under kQuietStallSomePct (or no stall reading) and no page read in from swap since the
+/// last reading.  The first reading only starts the swap count, so a run starts at the second.
+struct QuietRamClock {
+    bool seen = false;
+    uint64_t swap_ins = 0;
+    int64_t since_ms = -1;   ///< when the current quiet run began; -1 when not quiet
+    uint64_t update(int64_t now_ms, RamLevel level, const MemoryStalls& stalls, uint64_t swap_ins_now) {
+        const bool paged_in = !seen || swap_ins_now != swap_ins;
+        seen = true;
+        swap_ins = swap_ins_now;
+        if (paged_in || level != RamLevel::Ok || (stalls.known && stalls.some >= kQuietStallSomePct)) {
+            since_ms = -1;
+            return 0;
+        }
+        if (since_ms < 0) since_ms = now_ms;
+        return now_ms > since_ms ? (uint64_t) (now_ms - since_ms) : 0;
+    }
+};
 
 /// Whether a request that has waited `waited_ms` at admission keeps waiting at `level`.
 inline bool ram_admit_waits(RamLevel level, uint64_t waited_ms, uint64_t limit_ms = kRamAdmitWaitMs) {

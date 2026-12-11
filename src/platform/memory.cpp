@@ -673,6 +673,33 @@ MemoryStalls memory_stalls() {
 #endif
 }
 
+uint64_t parse_swap_ins(const std::string& text) {
+    uint64_t n = 0;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        if (nl == std::string::npos) nl = text.size();
+        const std::string line = text.substr(at, nl - at);
+        at = nl + 1;
+        if (line.compare(0, 7, "pswpin ") == 0 || line.compare(0, 7, "zswpin ") == 0)
+            n += std::strtoull(line.c_str() + 7, nullptr, 10);
+    }
+    return n;
+}
+
+uint64_t swap_ins() {
+#if defined(_WIN32)
+    return 0;
+#else
+    std::ifstream in("/proc/vmstat");
+    if (!in) return 0;
+    std::string text, line;
+    while (std::getline(in, line))
+        if (line.compare(0, 7, "pswpin ") == 0 || line.compare(0, 7, "zswpin ") == 0) text += line + "\n";
+    return parse_swap_ins(text);
+#endif
+}
+
 std::string ram_stop_message(uint64_t avail, uint64_t floor, uint64_t hard, const MemoryStalls& stalls,
                              uint64_t others, uint64_t own) {
     const unsigned long long mib = (unsigned long long) (avail >> 20);
