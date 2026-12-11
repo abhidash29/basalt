@@ -582,13 +582,14 @@ int quiet_clock_cases() {
     const Step steps[] = {
         {0, RamLevel::Ok, calm, 10, 0, "first reading: no swap count yet"},
         {1000, RamLevel::Ok, calm, 10, 0, "second reading starts the run"},
-        {5000, RamLevel::Ok, calm, 10, 4000, "quiet for 4 s"},
-        {6000, RamLevel::Ok, calm, 12, 0, "a swap-in ends it"},
-        {7000, RamLevel::Ok, none, 12, 0, "no stall reading: the run starts again"},
-        {9000, RamLevel::Ok, none, 12, 2000, "quiet for 2 s"},
-        {10000, RamLevel::Ok, busy, 12, 0, "stalls end it"},
-        {11000, RamLevel::Ok, calm, 12, 0, "calm again"},
-        {12000, RamLevel::Low, calm, 12, 0, "the guard below Ok ends it"},
+        {5000, RamLevel::Ok, calm, 50, 4000, "40 swap-ins in 4 s: still quiet"},
+        {5050, RamLevel::Ok, calm, 250, 4050, "200 at once, taken over a second: quiet"},
+        {6000, RamLevel::Ok, calm, 1250, 0, "1000 in a second ends it"},
+        {7000, RamLevel::Ok, none, 1250, 0, "no stall reading: the run starts again"},
+        {9000, RamLevel::Ok, none, 1250, 2000, "quiet for 2 s"},
+        {10000, RamLevel::Ok, busy, 1250, 0, "stalls end it"},
+        {11000, RamLevel::Ok, calm, 1250, 0, "calm again"},
+        {12000, RamLevel::Low, calm, 1250, 0, "the guard below Ok ends it"},
     };
     int fail = 0;
     for (const Step& s : steps) {

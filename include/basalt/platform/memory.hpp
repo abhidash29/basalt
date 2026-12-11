@@ -339,19 +339,27 @@ inline RamLevel ram_level(uint64_t avail, uint64_t floor, uint64_t hard, const M
 
 /// The stall share (`some`, avg10) under which the box counts as quiet for work that only takes RAM while it is idle.
 inline constexpr double kQuietStallSomePct = 1.0;
+/// The swap-in rate (pages per second, 1 MiB/s of 4 KiB pages) under which the box still counts as quiet: a desktop
+/// with pages in swap reads a few back now and then (0-50 a second on an idle box), a box short of RAM thousands.
+inline constexpr uint64_t kQuietSwapInPagesPerSec = 256;
 
 /// How long the box has been quiet, from readings taken now and then (`now_ms` on any steady clock): the guard at
-/// RamLevel::Ok, the stall share under kQuietStallSomePct (or no stall reading) and no page read in from swap since the
-/// last reading.  The first reading only starts the swap count, so a run starts at the second.
+/// RamLevel::Ok, the stall share under kQuietStallSomePct (or no stall reading) and the pages read in from swap since
+/// the last reading under kQuietSwapInPagesPerSec, taken over at least a second.  The first reading only starts the
+/// swap count, so a run starts at the second.
 struct QuietRamClock {
     bool seen = false;
     uint64_t swap_ins = 0;
+    int64_t last_ms = 0;
     int64_t since_ms = -1;   ///< when the current quiet run began; -1 when not quiet
     uint64_t update(int64_t now_ms, RamLevel level, const MemoryStalls& stalls, uint64_t swap_ins_now) {
-        const bool paged_in = !seen || swap_ins_now != swap_ins;
+        const uint64_t paged = swap_ins_now > swap_ins ? swap_ins_now - swap_ins : 0;
+        const uint64_t span_ms = now_ms - last_ms > 1000 ? (uint64_t) (now_ms - last_ms) : 1000;
+        const bool paging = !seen || paged * 1000 > kQuietSwapInPagesPerSec * span_ms;
         seen = true;
         swap_ins = swap_ins_now;
-        if (paged_in || level != RamLevel::Ok || (stalls.known && stalls.some >= kQuietStallSomePct)) {
+        last_ms = now_ms;
+        if (paging || level != RamLevel::Ok || (stalls.known && stalls.some >= kQuietStallSomePct)) {
             since_ms = -1;
             return 0;
         }
