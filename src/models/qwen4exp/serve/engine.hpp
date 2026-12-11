@@ -555,6 +555,11 @@ private:
     int32_t loan_plan(const PfPart& p, int64_t live, int64_t& chunk);
     void relend();
     bool home_given_up(int64_t live, std::string& e);
+    /// Copies `give[k]` from CUDA0's slot `slots[k]` into RAM homes and commits them (homes_take's rules).
+    bool homes_from_slots(const std::vector<std::pair<int32_t, int32_t>>& give, const std::vector<int32_t>& slots,
+                          std::string& e);
+    /// --ram-top-up: one step of the idle RAM top-up (ModelSession::idle_step's 0, 1 or 2).
+    int ram_top_up_step();
     bool vram_command(const std::string& cmd, std::string& e, bool for_sleep, std::string* reply = nullptr);
     int64_t cache_floor_slots();
     int64_t lend_floor_slots(const PfPart& p, int64_t chunk, const basalt::core::ExpertCache& cache);
@@ -733,6 +738,12 @@ private:
     std::vector<int64_t> read_ids_{};   ///< the prompt being read (the PLE warm-up thread reads it)
     ReadingClaims reading_claims{};    ///< the slots whose prompt read is open: a read claims its slot, the serving round reclaims the kept regions only when none is open
     std::string vram_line_;            ///< the last VRAM, SLEEP or WAKE reply line, for the session to write once
+    basalt::platform::QuietRamClock top_up_quiet_{};   ///< --ram-top-up: how long the box has been quiet
+    bool top_up_short_noted_ = false;  ///< the top-up's wait for RAM is in the log
+    bool top_up_off_ = false;          ///< a step failed: no more top-up in this run
+    int64_t top_up_steps_ = 0;         ///< the top-up's steps and bytes so far, and whether the last step left more
+    uint64_t top_up_bytes_ = 0;
+    bool top_up_more_ = false;
     bool regrow_due_ = false;          ///< the cells gave room back that the expert cache has not mapped again
     bool give_back_due_ = false;   ///< chain B's give-back waits for round_begin (a window of it was not kept)
     Clock::time_point last_window_end_{};

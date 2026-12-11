@@ -51,6 +51,9 @@ struct Options : CommonOptions {
     bool resident_pin = false;
     uint64_t resident_headroom = 8ull << 30;
     bool resident_soft = false;
+    /// --serve (opt-in): while the engine is idle, the lend region's experts the copy could not keep at the load are
+    /// copied from their slots into RAM, one region at a time, as far as the RAM above the load's floor allows.
+    bool ram_top_up = false;
     bool resident_cpu_explicit = false;   // --resident-cpu-experts given by itself (not only implied)
     int peer_adapt_swaps = -1;
     /// The peer's experts are held only on the peer, not also in the RAM complement (needs --resident-experts).

@@ -5,6 +5,11 @@
 
 #include "basalt/core/host_plan.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+
 namespace basalt::models::qwen4exp::serve {
 
 // the prompt path's loan with `live` slots: its chunk as large as fits, and the first slot it covers
@@ -68,6 +73,14 @@ bool Engine::home_given_up(int64_t live, std::string& e) {
         }
     }
     if (give.empty()) return true;
+    if (!homes_from_slots(give, slots, e)) return false;
+    basalt::log::info("basalt serve", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", give.size(),
+                 (double) src.homes_bytes() / 1048576.0);
+    return true;
+}
+
+bool Engine::homes_from_slots(const std::vector<std::pair<int32_t, int32_t>>& give, const std::vector<int32_t>& slots,
+                              std::string& e) {
     std::vector<uint8_t*> dst;
     if (!src.homes_take(give, e, dst)) return false;
     for (size_t k = 0; k < give.size(); ++k) {
@@ -88,9 +101,135 @@ bool Engine::home_given_up(int64_t live, std::string& e) {
         return false;
     }
     src.homes_commit();
-    basalt::log::info("basalt serve", "VRAM: %zu experts moved from the cache to RAM (%.0f MiB held)", give.size(),
-                 (double) src.homes_bytes() / 1048576.0);
     return true;
+}
+
+namespace {
+constexpr uint64_t kTopUpStepBytes = 96ull << 20;   // one home region: a request waits for at most one
+constexpr uint64_t kTopUpMarginBytes = 1ull << 30;  // free RAM kept above the load's floor
+constexpr uint64_t kTopUpQuietMs = 10000;           // the box quiet this long before a step
+}  // namespace
+
+// --ram-top-up.  The load kept in RAM only as many of the lend region's experts as the free RAM then allowed (from the
+// last slot down); a lent slot whose expert has no copy is read from the file when the prompt gives it back.  Between
+// requests, with the box quiet and RAM above the load's floor, the next ones from the top of the lend region down are
+// copied from their slots into RAM homes, one region per step.  The serve loop calls this only while idle, on the main
+// thread: no window, prompt read or adaptive swap runs on either card meanwhile, and the quiesce below lands what an
+// earlier request left in flight.
+int Engine::ram_top_up_step() {
+    if (!o.ram_top_up || top_up_off_ || g.dense() || srcp != &src || !src.complement_ready() || !stages.empty())
+        return 0;
+    const int64_t from = src.lend_from_slot(), end = src.lend_end_slot();
+    if (from < 0 || end <= from) return 0;
+    const auto& lay = basalt::kernels::cpu::expert_layout();
+    // the lend region's experts without a RAM copy, the last slot first
+    auto missing = [&] {
+        std::vector<std::pair<int32_t, int32_t>> m;   // (slot, expert index)
+        const int64_t live = std::min<int64_t>(end, xcache.slots());
+        for (size_t i = 0; i < host_res.size(); ++i)
+            if (host_res[i] >= from && host_res[i] < live &&
+                !src.has_resident((int64_t) i / g.n_expert, (int64_t) i % g.n_expert))
+                m.emplace_back(host_res[i], (int32_t) i);
+        std::sort(m.begin(), m.end(), std::greater<>());
+        return m;
+    };
+    auto counts = [&](char* out, size_t n) {
+        std::snprintf(out, n, "%lld of the prompt path's %lld lendable slots keep their experts in RAM",
+                      (long long) src.recount_lent_slots(host_res), (long long) (end - from));
+    };
+    std::vector<std::pair<int32_t, int32_t>> miss = missing();
+    if (miss.empty()) {
+        if (top_up_more_) {   // the last step left more, and a request's swaps gave them a copy since
+            char line[160];
+            counts(line, sizeof line);
+            basalt::log::info("basalt serve", "RAM top-up: done, +%.2f GiB in %lld steps; %s",
+                              (double) top_up_bytes_ / 1073741824.0, (long long) top_up_steps_, line);
+            top_up_more_ = false;
+        }
+        return 0;
+    }
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        Clock::now().time_since_epoch()).count();
+    const uint64_t quiet = top_up_quiet_.update(now_ms, basalt::platform::ram_guard_level(),
+                                                basalt::platform::memory_stalls(), basalt::platform::swap_ins());
+    if (quiet < kTopUpQuietMs) return 1;
+    uint64_t want = 0;   // this step's bytes: the region, or what is left when less
+    for (const auto& [slot, i] : miss) {
+        const uint64_t b = lay.blob_size(i / g.n_expert, i % g.n_expert);
+        if (want > 0 && want + b > kTopUpStepBytes) break;
+        want += b;
+    }
+    const uint64_t room = src.room_above_load_floor(kTopUpMarginBytes);
+    if (room < want) {
+        if (!top_up_short_noted_) {
+            char line[160];
+            counts(line, sizeof line);
+            basalt::log::info("basalt serve", "RAM top-up: waiting for RAM: %.0f MiB above the load's floor and the "
+                              "%.0f MiB margin, a step takes %.0f MiB; %s", (double) room / 1048576.0,
+                              (double) (kTopUpMarginBytes >> 20), (double) want / 1048576.0, line);
+            top_up_short_noted_ = true;
+        }
+        return 1;
+    }
+    top_up_short_noted_ = false;
+    // every card idle, the loan back and the adaptive swaps landed (vram_command's order), then the peer cards too
+    const auto t0 = Clock::now();
+    std::string e;
+    bool ok = finish_loan_return(true, e);
+    for (const PfPart& p : pf_parts) ok = ok && p.lent.empty();
+    if (ok && (!ver.wait_commit(e))) ok = false;
+    if (ok) {
+        apply_pending(true);
+        ok = xq_drain() && cudaDeviceSynchronize() == cudaSuccess;
+    }
+    auto settle = [&](int dev) {
+        const basalt::core::OnDevice on(dev);
+        return cudaDeviceSynchronize() == cudaSuccess;
+    };
+    if (ok && peer.valid()) ok = settle(peer.device());
+    for (const auto& x : xpeers)
+        if (ok && x && x->valid()) ok = settle(x->device());
+    if (!ok) {
+        (void) cudaGetLastError();
+        basalt::log::warn("basalt serve", "RAM top-up: stopped, the cards did not settle%s%s", e.empty() ? "" : ": ",
+                          e.c_str());
+        top_up_off_ = true;
+        return 0;
+    }
+    // the swaps that landed may have moved the slots: the step's experts are picked again
+    miss = missing();
+    std::vector<std::pair<int32_t, int32_t>> give;
+    std::vector<int32_t> slots;
+    uint64_t bytes = 0;
+    for (const auto& [slot, i] : miss) {
+        const uint64_t b = lay.blob_size(i / g.n_expert, i % g.n_expert);
+        if (bytes > 0 && bytes + b > kTopUpStepBytes) break;
+        give.emplace_back((int32_t) (i / g.n_expert), (int32_t) (i % g.n_expert));
+        slots.push_back(slot);
+        bytes += b;
+    }
+    if (give.empty()) return 0;
+    if (!homes_from_slots(give, slots, e)) {
+        basalt::log::warn("basalt serve", "RAM top-up: stopped: %s", e.c_str());
+        top_up_off_ = true;
+        return 0;
+    }
+    ++top_up_steps_;
+    top_up_bytes_ += bytes;
+    top_up_more_ = give.size() < miss.size();
+    char line[160];
+    counts(line, sizeof line);
+    basalt::log::info("basalt serve", "RAM top-up: +%.0f MiB, %zu experts from cache slots %d..%d in %.0f ms; %s "
+                      "(%.0f MiB in RAM homes), %.2f GiB RAM free", (double) bytes / 1048576.0, give.size(),
+                      slots.back(), slots.front(), std::chrono::duration<double, std::milli>(Clock::now() - t0).count(),
+                      line, (double) src.homes_bytes() / 1048576.0,
+                      (double) basalt::platform::available_memory() / 1073741824.0);
+    if (!top_up_more_) {
+        basalt::log::info("basalt serve", "RAM top-up: done, +%.2f GiB in %lld steps; %s",
+                          (double) top_up_bytes_ / 1073741824.0, (long long) top_up_steps_, line);
+        return 0;
+    }
+    return 2;
 }
 
 // `for_sleep` (SLEEP and WAKE): the cache goes to its smallest size and comes back to the same placement, with no

@@ -139,6 +139,7 @@ bool parse_flag(const std::string& a, model::FlagArgs& args, Options& o, int& co
         o.mmap_experts = o.resident_cpu_experts = o.resident_pin = o.resident_soft = true;
         o.resident_headroom = 0;
     }
+    else if (a == "--ram-top-up") o.ram_top_up = true;
     else if (a == "--stats") o.stats = true;
     else if (a == "--profile") basalt::core::diagnostics().profile = true;
     else if (a == "--wait-stats") basalt::core::diagnostics().wait_stats = true;
