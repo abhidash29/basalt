@@ -223,7 +223,7 @@ Flow Runtime::dispatch() {
             prefault_during_idle();
             if (!parking) break;
         }
-        // the model's idle work (the RAM top-up): one step at a time, so a line waits for at most one
+        // the model's idle work (such as growing a RAM copy): one step at a time, so a line waits for at most one
         for (int step = 0; !asleep && !got && (step = idle_step()) != 0;) {
             if (step == 2) { got = try_next_line(line); continue; }
             const int r = next_idle_line(1000);

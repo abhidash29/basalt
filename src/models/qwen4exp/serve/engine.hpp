@@ -558,7 +558,7 @@ private:
     /// Copies `give[k]` from CUDA0's slot `slots[k]` into RAM homes and commits them (homes_take's rules).
     bool homes_from_slots(const std::vector<std::pair<int32_t, int32_t>>& give, const std::vector<int32_t>& slots,
                           std::string& e);
-    /// --ram-top-up: one step of the idle RAM top-up (ModelSession::idle_step's 0, 1 or 2).
+    /// --ram-top-up: one step of the idle lend top-up (ModelSession::idle_step's 0, 1 or 2).
     int ram_top_up_step();
     bool vram_command(const std::string& cmd, std::string& e, bool for_sleep, std::string* reply = nullptr);
     int64_t cache_floor_slots();

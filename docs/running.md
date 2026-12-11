@@ -301,7 +301,7 @@ Basalt refuses settings that would leave the machine without memory, and never s
   engine copies the missing ones from their slots into RAM, from the top of the lend region down, 96 MiB at a time. It only
   does this between requests, once the box has been quiet for 10 s (the RAM guard at its normal level, memory stalls under 1%,
   swap-ins under 1 MiB/s), and only while the free RAM stays 1 GiB above the floor the load sized the copy against.
-  Each step logs `RAM top-up: ...` with the running count. A request that arrives waits for at most one step. The copy
+  Each step logs `lend top-up: ...` with the running count. A request that arrives waits for at most one step. The copy
   then stays: it is not given back when the free RAM drops later. The prompt chunk is still the one chosen at the start.
 - The automatic RAM copy leaves the adaptive swaps' free places room beside the experts, so they need no setting of
   their own. An explicit `--resident-budget-gib` within the places' own size of the RAM room gives back the coldest

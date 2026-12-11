@@ -142,7 +142,7 @@ int Engine::ram_top_up_step() {
         if (top_up_more_) {   // the last step left more, and a request's swaps gave them a copy since
             char line[160];
             counts(line, sizeof line);
-            basalt::log::info("basalt serve", "RAM top-up: done, +%.2f GiB in %lld steps; %s",
+            basalt::log::info("basalt serve", "lend top-up: done, +%.2f GiB in %lld steps; %s",
                               (double) top_up_bytes_ / 1073741824.0, (long long) top_up_steps_, line);
             top_up_more_ = false;
         }
@@ -164,7 +164,7 @@ int Engine::ram_top_up_step() {
         if (!top_up_short_noted_) {
             char line[160];
             counts(line, sizeof line);
-            basalt::log::info("basalt serve", "RAM top-up: waiting for RAM: %.0f MiB above the load's floor and the "
+            basalt::log::info("basalt serve", "lend top-up: waiting for RAM: %.0f MiB above the load's floor and the "
                               "%.0f MiB margin, a step takes %.0f MiB; %s", (double) room / 1048576.0,
                               (double) (kTopUpMarginBytes >> 20), (double) want / 1048576.0, line);
             top_up_short_noted_ = true;
@@ -191,7 +191,7 @@ int Engine::ram_top_up_step() {
         if (ok && x && x->valid()) ok = settle(x->device());
     if (!ok) {
         (void) cudaGetLastError();
-        basalt::log::warn("basalt serve", "RAM top-up: stopped, the cards did not settle%s%s", e.empty() ? "" : ": ",
+        basalt::log::warn("basalt serve", "lend top-up: stopped, the cards did not settle%s%s", e.empty() ? "" : ": ",
                           e.c_str());
         top_up_off_ = true;
         return 0;
@@ -210,7 +210,7 @@ int Engine::ram_top_up_step() {
     }
     if (give.empty()) return 0;
     if (!homes_from_slots(give, slots, e)) {
-        basalt::log::warn("basalt serve", "RAM top-up: stopped: %s", e.c_str());
+        basalt::log::warn("basalt serve", "lend top-up: stopped: %s", e.c_str());
         top_up_off_ = true;
         return 0;
     }
@@ -219,13 +219,13 @@ int Engine::ram_top_up_step() {
     top_up_more_ = give.size() < miss.size();
     char line[160];
     counts(line, sizeof line);
-    basalt::log::info("basalt serve", "RAM top-up: +%.0f MiB, %zu experts from cache slots %d..%d in %.0f ms; %s "
+    basalt::log::info("basalt serve", "lend top-up: +%.0f MiB, %zu experts from cache slots %d..%d in %.0f ms; %s "
                       "(%.0f MiB in RAM homes), %.2f GiB RAM free", (double) bytes / 1048576.0, give.size(),
                       slots.back(), slots.front(), std::chrono::duration<double, std::milli>(Clock::now() - t0).count(),
                       line, (double) src.homes_bytes() / 1048576.0,
                       (double) basalt::platform::available_memory() / 1073741824.0);
     if (!top_up_more_) {
-        basalt::log::info("basalt serve", "RAM top-up: done, +%.2f GiB in %lld steps; %s",
+        basalt::log::info("basalt serve", "lend top-up: done, +%.2f GiB in %lld steps; %s",
                           (double) top_up_bytes_ / 1073741824.0, (long long) top_up_steps_, line);
         return 0;
     }
