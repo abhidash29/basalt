@@ -301,10 +301,10 @@ Basalt refuses settings that would leave the machine without memory, and never s
   engine copies the missing ones from their slots into RAM, from the top of the lend region down, 96 MiB at a time. It only
   does this between requests, once the box has been quiet for 10 s (the RAM guard at its normal level, memory stalls under 1%,
   swap-ins under 1 MiB/s), and only while the free RAM stays 1 GiB above the floor the load sized the copy against.
-  Where a park can go to RAM (the RAM tier on, more than one batch slot, or one slot with neither tier), it also stays
-  above the floor parks are admitted at (`--conversation-cache-min-free-mib`, the reserve, and the disk tier's floor
-  when it is on, all against the available RAM), so it never takes the RAM a parked conversation would have had. With
-  the disk tier alone no park goes to RAM, and the load's floor is the only one.
+  It also stays above the floor the conversation cache keeps (`--conversation-cache-min-free-mib`, the reserve, and the
+  disk tier's floor when it is on, all against the available RAM): parks into RAM are admitted above it, and with the
+  disk tier a write stages its image there for the writer instead of streaming it from the session while a request
+  waits. Only the solo session with neither tier has no such floor.
   Each step logs `lend top-up: ...` with the running count, and `waiting for RAM` names the floor that stopped it. A request that arrives waits for at most one step. The copy
   then stays: it is not given back when the free RAM drops later. The prompt chunk is still the one chosen at the start.
 - The automatic RAM copy leaves the adaptive swaps' free places room beside the experts, so they need no setting of

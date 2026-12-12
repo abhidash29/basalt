@@ -84,12 +84,19 @@ int main() {
     {
         // the floor idle work leaves for parks into RAM: only where a park can land in RAM
         const uint64_t park = 16384ull << 20, untiered = 4096ull << 20;
-        check(ram_parks_floor(true, true, 1, park, untiered) == park, "the RAM tier on: its floor");
-        check(ram_parks_floor(false, true, 1, park, untiered) == 0, "the disk tier alone, one slot: no park goes to RAM");
-        check(ram_parks_floor(false, true, 0, park, untiered) == 0, "the disk tier alone, the solo session: none either");
-        check(ram_parks_floor(false, true, 2, park, untiered) == park, "two slots: idle slots park in RAM beside the disk tier");
-        check(ram_parks_floor(false, false, 1, park, untiered) == untiered, "neither tier, one slot: the untiered park's floor");
-        check(ram_parks_floor(false, false, 0, park, untiered) == 0, "neither tier, the solo session: nothing parks");
+        const auto is = [](RamKeep k, uint64_t bytes, const char* use) {
+            return k.bytes == bytes && std::string(k.use) == use;
+        };
+        check(is(ram_parks_floor(true, true, 1, park, untiered), park, "parks into RAM"), "the RAM tier on: its floor");
+        check(is(ram_parks_floor(true, false, 0, park, untiered), park, "parks into RAM"), "the RAM tier alone: its floor");
+        check(is(ram_parks_floor(false, true, 1, park, untiered), park, "disk writes"),
+              "the disk tier alone, one slot: the room its writes stage their images in");
+        check(is(ram_parks_floor(false, true, 0, park, untiered), park, "disk writes"), "the disk tier alone, the solo session: the same");
+        check(is(ram_parks_floor(false, true, 2, park, untiered), park, "parks into RAM"),
+              "two slots: idle slots park in RAM beside the disk tier");
+        check(is(ram_parks_floor(false, false, 1, park, untiered), untiered, "parks into RAM"),
+              "neither tier, one slot: the untiered park's floor");
+        check(is(ram_parks_floor(false, false, 0, park, untiered), 0, ""), "neither tier, the solo session: nothing kept");
     }
     std::printf("conversation_memory_test: %d checks passed\n", checks);
 }

@@ -113,12 +113,12 @@ constexpr uint64_t kTopUpQuietMs = 10000;           // the box quiet this long b
 // --ram-top-up.  The load kept in RAM only as many of the lend region's experts as the free RAM then allowed (from the
 // last slot down); a lent slot whose expert has no copy is read from the file when the prompt gives it back.  Between
 // requests, with the box quiet and RAM above the load's floor, the next ones from the top of the lend region down are
-// copied from their slots into RAM homes, one region per step.  The server's floor for parks into RAM
-// (`keep_available`, against the available RAM as the server measures it) holds too, so the top-up never takes the
-// RAM a parked conversation would have had; the higher of the two floors stops it.  The serve loop calls this only
+// copied from their slots into RAM homes, one region per step.  The server's floor for its conversations (`keep`,
+// against the available RAM as the server measures it: parks into RAM, or the room a disk write stages its image in)
+// holds too, so the top-up never takes the RAM the conversation cache was set to keep; the higher floor stops it.  The serve loop calls this only
 // while idle, on the main thread: no window, prompt read or adaptive swap runs on either card meanwhile, and the
 // quiesce below lands what an earlier request left in flight.
-int Engine::ram_top_up_step(uint64_t keep_available) {
+int Engine::ram_top_up_step(const basalt::core::RamKeep& keep) {
     if (!o.ram_top_up || top_up_off_ || g.dense() || srcp != &src || !src.complement_ready() || !stages.empty())
         return 0;
     const int64_t from = src.lend_from_slot(), end = src.lend_end_slot();
@@ -161,15 +161,15 @@ int Engine::ram_top_up_step(uint64_t keep_available) {
         if (want > 0 && want + b > kTopUpStepBytes) break;
         want += b;
     }
-    const basalt::core::TopUpRoom room = src.room_above_load_floor(kTopUpMarginBytes, keep_available);
+    const basalt::core::TopUpRoom room = src.room_above_load_floor(kTopUpMarginBytes, keep.bytes);
     if (room.bytes < want) {
         const int binding = room.parks_bind ? 2 : 1;
         if (top_up_short_noted_ != binding) {   // once per wait, and again when the other floor takes over
             char line[160], floor[160];
             counts(line, sizeof line);
             if (room.parks_bind)
-                std::snprintf(floor, sizeof floor, "the conversation cache's %.0f MiB floor for parks into RAM",
-                              (double) (keep_available >> 20));
+                std::snprintf(floor, sizeof floor, "the conversation cache's %.0f MiB floor for %s",
+                              (double) (keep.bytes >> 20), keep.use);
             else
                 std::snprintf(floor, sizeof floor, "the load's floor and the %.0f MiB margin",
                               (double) (kTopUpMarginBytes >> 20));

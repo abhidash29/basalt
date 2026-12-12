@@ -508,7 +508,7 @@ uint64_t Session::prompt_room_wanted(int64_t tokens) { return e_.read_room_wante
 void Session::kv_room_take() { e_.room_take(); }
 
 int64_t Session::kv_ceiling() { return e_.kv_ceiling(); }
-int Session::idle_step(uint64_t keep_available) { return e_.ram_top_up_step(keep_available); }
+int Session::idle_step(const basalt::core::RamKeep& keep) { return e_.ram_top_up_step(keep); }
 std::string Session::take_vram_line() { return std::exchange(e_.vram_line_, std::string()); }
 
 size_t Session::running_bytes() const { return e_.running_bytes(b_); }

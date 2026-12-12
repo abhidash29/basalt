@@ -18,16 +18,24 @@ inline bool conversation_memory_admit(std::optional<uint64_t> available,
     return available && *available >= floor && allocation <= *available - floor;
 }
 
-/// The available RAM a server keeps free for parks into RAM, which idle work that takes RAM leaves
-/// (ModelSession::idle_step).  `park_floor` (the floor a park into the RAM tier, or an idle batch slot's into RAM, is
-/// admitted above) when the RAM tier is on or more than one batch slot parks its idle conversation in RAM;
-/// `untiered_floor` when a one-slot server has neither tier and keeps its outgoing conversation in RAM; 0 otherwise,
-/// where no park goes to RAM (the disk tier alone, or the solo session with neither tier).
-inline uint64_t ram_parks_floor(bool ram_tier, bool disk_tier, size_t batch_slots, uint64_t park_floor,
-                                uint64_t untiered_floor) {
-    if (ram_tier || batch_slots > 1) return park_floor;
-    if (!disk_tier && batch_slots == 1) return untiered_floor;
-    return 0;
+/// The available RAM a server keeps free for its conversations, which idle work that takes RAM leaves
+/// (ModelSession::idle_step), and what it keeps it for.  0 bytes: nothing.
+struct RamKeep {
+    uint64_t bytes = 0;
+    const char* use = "";   ///< "parks into RAM" or "disk writes", for a log line
+};
+
+/// The RamKeep of a server's conversation tiers.  `park_floor` (the floor a park into RAM, or a disk write's image in
+/// RAM, is admitted above) when the RAM tier is on or more than one batch slot parks its idle conversation in RAM; the
+/// same floor when only the disk tier is on, where it is the room a disk write stages its image in for the writer (below
+/// it the write streams from the session, on the main thread); `untiered_floor` when a one-slot server has neither tier
+/// and keeps its outgoing conversation in RAM; nothing for the solo session with neither tier.
+inline RamKeep ram_parks_floor(bool ram_tier, bool disk_tier, size_t batch_slots, uint64_t park_floor,
+                               uint64_t untiered_floor) {
+    if (ram_tier || batch_slots > 1) return {park_floor, "parks into RAM"};
+    if (disk_tier) return {park_floor, "disk writes"};
+    if (batch_slots == 1) return {untiered_floor, "parks into RAM"};
+    return {};
 }
 
 /// Which check refused a capture of `need` bytes, with the host RAM available when it was judged.

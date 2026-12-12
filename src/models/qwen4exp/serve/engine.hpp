@@ -558,9 +558,9 @@ private:
     /// Copies `give[k]` from CUDA0's slot `slots[k]` into RAM homes and commits them (homes_take's rules).
     bool homes_from_slots(const std::vector<std::pair<int32_t, int32_t>>& give, const std::vector<int32_t>& slots,
                           std::string& e);
-    /// --ram-top-up: one step of the idle lend top-up (ModelSession::idle_step's 0, 1 or 2), leaving `keep_available`
-    /// of the available RAM free for the server's parks as well as the load's floor and margin.
-    int ram_top_up_step(uint64_t keep_available);
+    /// --ram-top-up: one step of the idle lend top-up (ModelSession::idle_step's 0, 1 or 2), leaving `keep` of the
+    /// available RAM free for the server's conversations as well as the load's floor and margin.
+    int ram_top_up_step(const basalt::core::RamKeep& keep);
     bool vram_command(const std::string& cmd, std::string& e, bool for_sleep, std::string* reply = nullptr);
     int64_t cache_floor_slots();
     int64_t lend_floor_slots(const PfPart& p, int64_t chunk, const basalt::core::ExpertCache& cache);
@@ -740,7 +740,7 @@ private:
     ReadingClaims reading_claims{};    ///< the slots whose prompt read is open: a read claims its slot, the serving round reclaims the kept regions only when none is open
     std::string vram_line_;            ///< the last VRAM, SLEEP or WAKE reply line, for the session to write once
     basalt::platform::QuietRamClock top_up_quiet_{};   ///< --ram-top-up: how long the box has been quiet
-    int top_up_short_noted_ = 0;       ///< the top-up's wait for RAM is in the log: 1 the load's floor, 2 the parks'
+    int top_up_short_noted_ = 0;       ///< the top-up's wait for RAM is in the log: 1 the load's floor, 2 the conversations'
     bool top_up_off_ = false;          ///< a step failed: no more top-up in this run
     int64_t top_up_steps_ = 0;         ///< the top-up's steps and bytes so far, and whether the last step left more
     uint64_t top_up_bytes_ = 0;

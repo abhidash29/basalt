@@ -485,8 +485,9 @@ public:
         }
         return false;
     }
-    // idle work leaves the RAM a park into RAM is admitted above, where one can go there (park_current, pool_park,
-    // park_untiered)
+    // idle work leaves the RAM the conversation tiers keep: a park into RAM is admitted above it (park_current,
+    // pool_park, park_untiered), and a disk write stages its image for the writer there (else it streams from the
+    // session on the main thread)
     int idle_step() override {
         return sessions_[0]->idle_step(basalt::core::ram_parks_floor(conversations->enabled(), disk.enabled(), bs.size(),
                                                                      park_floor(), untiered_park_floor()));
