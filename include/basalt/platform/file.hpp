@@ -101,7 +101,7 @@ int fseek64(std::FILE* f, int64_t off, int whence = SEEK_SET);
 int file_fd(std::FILE* f);
 
 /// Asks the OS to release what it is holding for [off, off + bytes) of an open descriptor; a `bytes` of 0 is the
-/// rest of the file, which is what the one caller that uses it asks for. A hint, never an error. Windows does
+/// rest of the file. A hint, never an error. Windows does
 /// nothing: its cache manager takes no range hint for a handle, and a mapped view's pages are clean, so the
 /// manager takes them back by itself.
 void advise_dontneed(int fd, uint64_t off, uint64_t bytes);

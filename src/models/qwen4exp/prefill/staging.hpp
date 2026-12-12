@@ -60,6 +60,8 @@ struct Stager {
     std::condition_variable cv;
     std::vector<std::thread> threads;
     int device = -1;
+    uint32_t keep_permille = 1000;   // set by start() for the pass's jobs, read by the threads it wakes
+    bool dropping = false;           // the last plan dropped some of the reads (logged when this flips)
 
     bool init(size_t blob_bytes, int nthreads) {
         cudaGetDevice(&device);
@@ -119,6 +121,7 @@ struct Stager {
                 const Job& jb = jobs[(size_t) j];
                 if (jb.fd >= 0) {
                     if (!read_file(jb, buf[b])) std::memcpy(buf[b], jb.src, jb.bytes);   // the mapping as the fallback
+                    else if (!keeps(jb.off)) basalt::platform::advise_dontneed(jb.fd, jb.off, jb.bytes);
                 } else {
                     const size_t a = (size_t) j + kAhead;
                     if (a < jobs.size() && jobs[a].fd < 0) basalt::platform::advise_willneed(jobs[a].src, jobs[a].bytes);
@@ -129,6 +132,32 @@ struct Stager {
                 active.fetch_sub(1, std::memory_order_acq_rel);
             }
         }
+    }
+    // Whether the file job at `off` leaves its pages in the OS file cache: the same experts in every pass, so the
+    // kept share is read again from the cache rather than the drive.
+    bool keeps(uint64_t off) const {
+        if (keep_permille >= 1000) return true;
+        const uint64_t h = (off >> 16) * 0x9E3779B97F4A7C15ull;
+        return (uint32_t) ((h >> 40) % 1000) < keep_permille;
+    }
+    // The share of this pass's file reads the file cache keeps (platform::file_cache_keep_permille against the RAM
+    // reserve). The OS treats pages read every pass as in use and would swap other memory out to keep them all.
+    void plan_keep() {
+        uint64_t file = 0;
+        for (const Job& j : jobs) if (j.fd >= 0) file += j.bytes;
+        keep_permille = 1000;
+        if (file == 0) return;
+        const uint64_t avail = basalt::platform::available_memory(), reserve = basalt::platform::ram_reserve();
+        if (avail) keep_permille = basalt::platform::file_cache_keep_permille(avail, file, reserve);
+        if ((keep_permille < 1000) == dropping) return;
+        dropping = keep_permille < 1000;
+        if (dropping)
+            basalt::log::info("basalt prefill", "the file cache keeps %u per mille of the %.2f GiB a pass reads from the "
+                              "model file (%.2f GiB of RAM available, %.2f GiB reserve); the rest is dropped after its "
+                              "read", keep_permille, file / 1073741824.0, avail / 1073741824.0, reserve / 1073741824.0);
+        else
+            basalt::log::info("basalt prefill", "the file cache keeps all of a pass's reads from the model file again "
+                              "(%.2f GiB of RAM available)", avail / 1073741824.0);
     }
     static bool read_file(const Job& jb, uint8_t* dst) {
         size_t done = 0;
@@ -155,6 +184,7 @@ struct Stager {
         if (js.empty()) return;
         std::lock_guard<std::mutex> lk(mu);
         jobs = std::move(js);
+        plan_keep();
         if (ready_cap < jobs.size()) {
             ready_cap = jobs.size() * 2;
             ready.reset(new std::atomic<int>[ready_cap]);

@@ -573,6 +573,30 @@ int swap_in_cases() {
     std::printf("swap-ins here: %llu\n", (unsigned long long) swap_ins());
     return fail;
 }
+// The share of a pass's file reads the file cache keeps: all of it when it fits beside the margin, else the part that
+// fits, and nothing once the available RAM is under the margin.
+int file_cache_keep_cases() {
+    using basalt::platform::file_cache_keep_permille;
+    struct Case { const char* what; double avail, read, margin; uint32_t keep; };
+    const Case cases[] = {
+        {"fits with room to spare", 12.6, 7.52, 4.0, 1000},
+        {"fits exactly", 7.5, 3.5, 4.0, 1000},
+        {"a part fits (5.38 available, 3.50 read)", 5.38, 3.50, 4.0, 394},
+        {"a smaller part fits (4.92 available, 3.91 read)", 4.92, 3.91, 4.0, 235},
+        {"the same with half the margin", 4.92, 3.91, 2.0, 746},
+        {"no margin (the reserve is off)", 3.0, 3.5, 0.0, 857},
+        {"available under the margin", 3.0, 3.5, 4.0, 0},
+        {"nothing available", 0.0, 1.0, 4.0, 0},
+        {"nothing read", 1.0, 0.0, 4.0, 1000},
+    };
+    int fail = 0;
+    for (const Case& c : cases) {
+        const uint32_t got = file_cache_keep_permille(gib(c.avail), gib(c.read), gib(c.margin));
+        std::printf("file_cache_keep_permille %-48s -> %4u%s\n", c.what, got, got == c.keep ? "" : "   <-- WRONG");
+        fail |= got != c.keep;
+    }
+    return fail;
+}
 // The quiet run: it starts at the second reading, and a swap-in, a stall or a guard below Ok ends it
 int quiet_clock_cases() {
     using namespace basalt::platform;
@@ -1042,7 +1066,7 @@ int working_set_ledger_cases() {
 int main() {
     int fail_keeps = file_cache_keeps_cases() | ram_reserve_cases() | read_ahead_cases() | drop_view_cases() |
                     working_set_ledger_cases() | guard_reclaim_cases() | reclaim_due_cases() | exhausted_message_cases() | ram_level_cases() |
-                    admit_wait_cases() | guard_pause_cases() | stall_parse_cases() | swap_in_cases() | quiet_clock_cases() | stop_message_cases() |
+                    admit_wait_cases() | guard_pause_cases() | stall_parse_cases() | swap_in_cases() | file_cache_keep_cases() | quiet_clock_cases() | stop_message_cases() |
 #if !defined(_WIN32)
                     memlock_limit_cases() |
 #endif

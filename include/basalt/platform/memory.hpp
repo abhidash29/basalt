@@ -413,6 +413,16 @@ inline bool file_cache_keeps(uint64_t avail, uint64_t arena_bytes, uint64_t read
     return room >= read_bytes;
 }
 
+/// The share, in per mille, of `read_bytes` read through the OS file cache that the cache can keep with `avail` bytes
+/// of RAM available and `margin` left for everything else: all of it (1000) when it fits, else the part that fits.
+/// Pages read again and again count as in use, so the OS would swap other memory out before evicting them; the rest
+/// is dropped after its read.
+inline uint32_t file_cache_keep_permille(uint64_t avail, uint64_t read_bytes, uint64_t margin = 4ull << 30) {
+    if (read_bytes == 0) return 1000;
+    const uint64_t room = avail > margin ? avail - margin : 0;
+    return room >= read_bytes ? 1000 : (uint32_t) (room * 1000 / read_bytes);
+}
+
 /// Whether `advise_willneed` asks the OS for anything: it does on both platforms.
 bool read_ahead_enabled();
 /// Asks the OS to start bringing [p, p + bytes) of a mapped file view into memory, without waiting for the access.

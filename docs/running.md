@@ -284,7 +284,9 @@ Basalt refuses settings that would leave the machine without memory, and never s
   it: only the 2 GiB and the tracking come out of the RAM a pin can take. Flash-Next's copy is page-locked before its
   reads, so the pin places its pages outside the CMA area itself instead of moving them out of it. When some experts stay in the file, the
   tiers also leave the OS file cache they are read through a floor: one prompt chunk's file reads and two layers' share of
-  those experts, at least 4 GiB, and never more than the RAM the experts are short of. Programs left idle beside a small reserve may be swapped out.
+  those experts, at least 4 GiB, and never more than the RAM the experts are short of. A prompt pass that reads more from the file than the RAM
+  above the reserve keeps only the share that fits in the file cache and drops the rest after its read, so the cache never
+  grows into the reserve (`the file cache keeps N per mille` in the log). Programs left idle beside a small reserve may be swapped out.
 - While serving, the RAM guard holds the reserve: below it, it parks conversations to disk or drops them. A request waits up to 30 s
   for RAM to return; when it stays low through a whole wait, the next requests start without waiting until it is back above
   the reserve. A running request stops with an error only when RAM is critical (under 1 GiB free, or half the reserve when smaller,
