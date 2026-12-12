@@ -174,6 +174,8 @@ uint64_t Runtime::untiered_park_floor() const {
     return std::max<uint64_t>((uint64_t) o.conversation_cache_min_free_mib << 20, basalt::platform::ram_reserve());
 }
 
+uint64_t Runtime::park_floor() const { return std::max(untiered_park_floor(), disk.enabled() ? disk_floor : 0); }
+
 size_t Runtime::park_recycle_limit(std::optional<size_t> full_segments) {
     basalt::core::Admission room;
     if (!capture_admit(0, untiered_park_floor(), &room)) return 0;

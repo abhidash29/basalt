@@ -1037,12 +1037,13 @@ int64_t FileExpertSource::recount_lent_slots(const std::vector<int32_t>& slot_of
     return complement_lent_slots_;
 }
 
-uint64_t FileExpertSource::room_above_load_floor(uint64_t margin) const {
-    if (!complement_ready_) return 0;
+TopUpRoom FileExpertSource::room_above_load_floor(uint64_t margin, uint64_t parks_floor) const {
+    if (!complement_ready_) return {};
     basalt::platform::HostMemory hm;
-    if (!basalt::platform::host_available_memory(hm)) return 0;
+    if (!basalt::platform::host_available_memory(hm)) return {};
     const bool pin = pending_complement_.pin;
-    return ram_tier_room(pin ? hm.pinnable : hm.available, pending_complement_.headroom + margin, pin);
+    return top_up_room(ram_tier_room(pin ? hm.pinnable : hm.available, pending_complement_.headroom + margin, pin),
+                       hm.available, parks_floor, pin);
 }
 
 // Main thread only, between requests, after wait_commit / apply_pending / xq_drain: no pool, keep-alive or read-ahead

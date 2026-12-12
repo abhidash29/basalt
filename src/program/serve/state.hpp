@@ -131,6 +131,9 @@ public:
     /// rechecking physical RAM and handing the evicted parks of a spilling cache to the disk tier, until it fits.
     bool capture_admit_shedding(uint64_t need, uint64_t floor);
     uint64_t untiered_park_floor() const;
+    /// The available RAM a park into the RAM tier leaves free (capture_admit's floor): conversation-cache-min-free-mib,
+    /// the reserve, and the disk tier's floor when it is on.
+    uint64_t park_floor() const;
     size_t park_recycle_limit(std::optional<size_t> full_segments = std::nullopt);
     size_t park_prefault_segments(int64_t positions);
     void prefault_during_decode(int64_t positions, int slot = 0);

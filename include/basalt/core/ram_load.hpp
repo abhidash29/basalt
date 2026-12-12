@@ -111,6 +111,23 @@ inline uint64_t ram_tier_room(uint64_t avail, uint64_t reserve, bool pinned) {
     return pinned ? above - (above + 36) / 37 : above;
 }
 
+/// What an idle top-up of a RAM copy may still take, and which floor set it.
+struct TopUpRoom {
+    uint64_t bytes = 0;
+    bool parks_bind = false;   ///< the floor kept for parked conversations is the lower one
+};
+
+/// The idle top-up's room: the lower of `load_room` (the room above the floor the load sized the copy against, with
+/// its margin) and the room above `parks_floor` in `available`, the available RAM a park into the RAM tier leaves free
+/// (conversation_admission's floor and reading; 0 when no park goes to RAM).  Pages the top-up pins cost the driver's
+/// tracking there too, as in ram_tier_room.  So the top-up never takes the available RAM under the line below which
+/// every park would be refused.
+inline TopUpRoom top_up_room(uint64_t load_room, uint64_t available, uint64_t parks_floor, bool pinned) {
+    if (parks_floor == 0) return {load_room, false};
+    const uint64_t parks = ram_tier_room(available, parks_floor, pinned);
+    return parks < load_room ? TopUpRoom{parks, true} : TopUpRoom{load_room, false};
+}
+
 /// The bytes of experts a tier or copy of experts may pack into `room_bytes` when `spare_bytes` of free places, none
 /// larger than `max_spare_blob`, live beside them: `budget_bytes` when the room has that beside it, so a budget with
 /// room to spare keeps every expert it was given, else the room minus the places: the places stay whole beside the

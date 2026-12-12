@@ -308,8 +308,10 @@ public:
     /// expert (negative: none); a slot no expert is in counts as held, since lending it reads nothing.
     int64_t recount_lent_slots(const std::vector<int32_t>& slot_of);
     /// The RAM above the floor the load sized the copy against (its headroom, read as the load read it: the pinnable
-    /// RAM for a page-locked copy) and `margin` beside it, less the driver's tracking of new pages.  0 without a copy.
-    uint64_t room_above_load_floor(uint64_t margin) const;
+    /// RAM for a page-locked copy) and `margin` beside it, less the driver's tracking of new pages; with `parks_floor`,
+    /// no more than leaves that much of the available RAM free (core::top_up_room, from the same reading).  0 without a
+    /// copy.
+    TopUpRoom room_above_load_floor(uint64_t margin, uint64_t parks_floor = 0) const;
 
     // ---- the resident RAM mode and the adaptive tier.  A swap puts `in` (held here) into a GPU slot and evicts
     // `out` (held only by that slot).  Before the slot is overwritten the caller copies it back into an exchange

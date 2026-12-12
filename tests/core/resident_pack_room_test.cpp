@@ -94,6 +94,25 @@ int run_resident_pack_room_test() {
                        ram_tier_room(pinnable, floor - movable, true)),
           "the pinned floor's room is the lesser of the two rooms");
 
+    {
+        // The idle top-up stops at the higher of its two floors.  The 8 GiB balloon run on a 48 GiB box, once the balloon
+        // was gone: 14.2 GiB available, the load's floor and margin 7.3 GiB below that; the conversation cache keeps 16 GiB
+        // free for parks into RAM.
+        const uint64_t load_room = gib(6.9), avail = gib(14.2);
+        check(top_up_room(load_room, avail, 0, true).bytes == load_room && !top_up_room(load_room, avail, 0, true).parks_bind,
+              "no park goes to RAM: the load's floor alone");
+        check(top_up_room(load_room, avail, gib(16), true).bytes == 0 && top_up_room(load_room, avail, gib(16), true).parks_bind,
+              "available under the parks' floor: nothing, and the parks' floor binds");
+        const TopUpRoom above = top_up_room(load_room, gib(18), gib(16), true);
+        check(above.parks_bind && above.bytes == ram_tier_room(gib(18), gib(16), true) && above.bytes < gib(2),
+              "2 GiB over the parks' floor: under 2 GiB, the pins' tracking off it");
+        check(top_up_room(gib(1), gib(30), gib(16), true).bytes == gib(1) && !top_up_room(gib(1), gib(30), gib(16), true).parks_bind,
+              "far above the parks' floor: the load's floor binds");
+        check(top_up_room(gib(2), gib(18), gib(16), false).bytes == gib(2) && !top_up_room(gib(2), gib(18), gib(16), false).parks_bind,
+              "a tie goes to the load's floor");
+        check(top_up_room(load_room, avail - 1, avail, true).bytes == 0, "no wrap under the floor");
+    }
+
     std::printf("resident_pack_room_test: %d checks\n", checks);
     return 0;
 }

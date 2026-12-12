@@ -40,7 +40,7 @@ void Runtime::run_park_prefault() {
         park_prefault_disabled_.store(true);
         return;
     }
-    const uint64_t floor = std::max(untiered_park_floor(), disk.enabled() ? disk_floor : 0);
+    const uint64_t floor = park_floor();
     bool logged = false;
     for (;;) {
         const uint64_t wake = park_prefault_wake_.load();

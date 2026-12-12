@@ -195,10 +195,14 @@ int run_lend() {
     require(src.recount_lent_slots(empty_last) == n_slots - lend_from, "an empty slot counts as held");
 
     // the room above the load's floor shrinks by the margin and is 0 under a floor above the RAM
-    const uint64_t room = src.room_above_load_floor(0), less = src.room_above_load_floor(1ull << 30);
+    const uint64_t room = src.room_above_load_floor(0).bytes, less = src.room_above_load_floor(1ull << 30).bytes;
     require(less <= room && (room < (1ull << 30) || room - less >= (1ull << 30) * 36 / 37 - (64ull << 20)),
             "the margin comes off the room");
-    require(src.room_above_load_floor(~0ull >> 2) == 0, "no room under a floor above the RAM");
+    require(src.room_above_load_floor(~0ull >> 2).bytes == 0, "no room under a floor above the RAM");
+    // a parks' floor above the RAM leaves nothing and says so; one of a byte leaves the load's floor to decide
+    const TopUpRoom parks = src.room_above_load_floor(0, ~0ull >> 2);
+    require(parks.bytes == 0 && (room == 0 || parks.parks_bind), "a parks' floor above the RAM binds");
+    require(!src.room_above_load_floor(1ull << 30, 1).parks_bind, "a parks' floor of a byte does not bind");
     return 0;
 }
 

@@ -18,6 +18,18 @@ inline bool conversation_memory_admit(std::optional<uint64_t> available,
     return available && *available >= floor && allocation <= *available - floor;
 }
 
+/// The available RAM a server keeps free for parks into RAM, which idle work that takes RAM leaves
+/// (ModelSession::idle_step).  `park_floor` (the floor a park into the RAM tier, or an idle batch slot's into RAM, is
+/// admitted above) when the RAM tier is on or more than one batch slot parks its idle conversation in RAM;
+/// `untiered_floor` when a one-slot server has neither tier and keeps its outgoing conversation in RAM; 0 otherwise,
+/// where no park goes to RAM (the disk tier alone, or the solo session with neither tier).
+inline uint64_t ram_parks_floor(bool ram_tier, bool disk_tier, size_t batch_slots, uint64_t park_floor,
+                                uint64_t untiered_floor) {
+    if (ram_tier || batch_slots > 1) return park_floor;
+    if (!disk_tier && batch_slots == 1) return untiered_floor;
+    return 0;
+}
+
 /// Which check refused a capture of `need` bytes, with the host RAM available when it was judged.
 enum class AdmitCheck { Admitted, NoTelemetry, BelowGuard, Short };
 

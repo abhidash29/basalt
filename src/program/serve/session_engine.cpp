@@ -342,8 +342,7 @@ public:
         const size_t warm_credit = has_conv ? park_warm_credit(positions, active_slot()) : 0;
         const size_t cell_est = has_conv ? (session().running_bytes() + session().cells_bytes(positions) +
                                 ids.size() * sizeof(int32_t) + imgs.size() * sizeof(ImgKey)) : 0;
-        const uint64_t floor = std::max({(uint64_t) o.conversation_cache_min_free_mib << 20,
-                                         disk.enabled() ? disk_floor : 0, basalt::platform::ram_reserve()});
+        const uint64_t floor = park_floor();
         const bool keep = has_conv && (o.conversation_cache_min_tokens <= 0 || positions >= o.conversation_cache_min_tokens);
         bool to_ram = keep && conversations->enabled() && capture_admit(
             cell_est - std::min(cell_est, warm_credit) + park_prefault_inflight_bytes(), floor);
@@ -486,7 +485,12 @@ public:
         }
         return false;
     }
-    int idle_step() override { return sessions_[0]->idle_step(); }
+    // idle work leaves the RAM a park into RAM is admitted above, where one can go there (park_current, pool_park,
+    // park_untiered)
+    int idle_step() override {
+        return sessions_[0]->idle_step(basalt::core::ram_parks_floor(conversations->enabled(), disk.enabled(), bs.size(),
+                                                                     park_floor(), untiered_park_floor()));
+    }
     // a model with an elastic KV: its ceiling as an INFO line whenever it moves (the server reports it in /v1/status)
     int64_t kv_ceiling_sent_ = -1;
     void kv_ceiling_note() override {
@@ -1080,8 +1084,7 @@ public:
         const int64_t tokens = (int64_t) ids.size();
         const size_t est = session().running_bytes() + session().cells_bytes(tokens) + ids.size() * sizeof(int32_t) +
                            imgs.size() * sizeof(ImgKey);
-        const uint64_t floor = std::max({(uint64_t) o.conversation_cache_min_free_mib << 20, disk.enabled() ? disk_floor : 0,
-                                         basalt::platform::ram_reserve()});
+        const uint64_t floor = park_floor();
         const bool keep = o.conversation_cache_min_tokens <= 0 || tokens >= o.conversation_cache_min_tokens;
         const size_t warm_credit = park_warm_credit(tokens, active_slot());
         bool to_ram = keep && capture_admit(est - std::min(est, warm_credit) + park_prefault_inflight_bytes(), floor);
