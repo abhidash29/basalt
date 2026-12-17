@@ -167,6 +167,16 @@ def preserve_kwargs(value) -> dict:
     return {"preserve_reasoning": value}
 
 
+def continue_kwargs(value) -> dict:
+    """vLLM's and transformers' chat_template_kwargs.continue_final_message: the reply continues the final assistant
+    message's reasoning instead of starting a new turn (only a dialect with `continues_final_message` takes it)."""
+    if value is None or value is False:
+        return {}
+    if value is not True:
+        raise ValueError(f"continue_final_message: expected true or false, not {value!r}")
+    return {"continue_final_message": True}
+
+
 def _has_image(content) -> bool:
     return isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in IMAGE_PARTS + VIDEO_PARTS
                                              for p in content)
@@ -747,6 +757,7 @@ def openai_to_messages(req: dict) -> tuple[list[dict], list[dict] | None, dict]:
     if kwargs.get("enable_thinking") is False:
         kwargs = {"enable_thinking": False}
     kwargs.update(preserve_kwargs(template_kw.get("preserve_reasoning")))
+    kwargs.update(continue_kwargs(template_kw.get("continue_final_message")))
     return _late_system_to_user(messages), tools, kwargs
 
 

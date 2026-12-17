@@ -11,7 +11,7 @@ import json
 
 from serve import frontend
 from serve.models.qwen import Qwen
-from serve.models.qwen4_encoding import Qwen4ChatEncoder
+from serve.models.qwen4_encoding import EncodeSegment, Qwen4ChatEncoder
 
 QWEN4_PROTOCOL = "qwen4"        # the value of the pack's CHAT_PROTOCOL_KEY
 # the control tokens the model's reference parser splits a reply on, by id; the parser reads them as their marks
@@ -38,19 +38,27 @@ class Qwen4Template:
         return self.render_spans(messages, tools, **kwargs)[0]
 
     def render_spans(self, messages, tools=None, add_generation_prompt=True, enable_thinking=None,
-                     reasoning_effort=None, preserve_thinking=True, **_) -> tuple[str, list, list]:
+                     reasoning_effort=None, preserve_thinking=True, continue_final_message=False,
+                     **_) -> tuple[str, list, list]:
         """(prompt, plain, cuts): the encoder's segments joined, the character spans of its data segments (control-token
         text there is text) and the offsets between segments. The model's tokenizer reads each segment on its own, so
-        tokenizing starts afresh at every cut."""
+        tokenizing starts afresh at every cut. `continue_final_message`: the final assistant message's reasoning is
+        the open start of the reply (`<think>` and that text, as written) instead of a finished turn."""
         # text the client sent in parts is read part by part, as the encoder takes a list of text parts
         messages = [dict(m, content=[{"type": "text", "text": p} for p in m["content"].parts])
                     if isinstance(m.get("content"), frontend.TextParts) else m for m in messages]
         try:
+            prefill = None
+            if continue_final_message:
+                messages, prefill = self._continued(messages, enable_thinking, reasoning_effort)
+                add_generation_prompt = True
             segments = self.encoder.encode(messages, tools, add_generation_prompt=add_generation_prompt,
                                            enable_thinking=enable_thinking, reasoning_effort=reasoning_effort,
                                            preserve_thinking=preserve_thinking)
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             raise frontend.TemplateRequestError(str(e)) from None
+        if prefill:
+            segments.append(EncodeSegment(prefill, allow_special=False, tag="gen/prefill"))
         texts, plain, cuts, at = [], [], [], 0
         for seg in segments:
             if not seg.text:
@@ -61,6 +69,23 @@ class Qwen4Template:
             at += len(seg.text)
             cuts.append(at)
         return "".join(texts), plain, cuts[:-1]
+
+    def _continued(self, messages, enable_thinking, reasoning_effort) -> tuple[list, str]:
+        """(the messages before the final one, its reasoning): the final message must be the assistant's, with
+        reasoning, no answer and no calls, and thinking must be on, since the encoder closes the think tag when off."""
+        last = messages[-1] if messages else {}
+        content = last.get("content")
+        if isinstance(content, list):
+            content = "".join(p.get("text") or "" if isinstance(p, dict) and p.get("type") == "text" else "x"
+                              for p in content)
+        reasoning = last.get("reasoning_content")
+        if last.get("role") != "assistant" or content or last.get("tool_calls") or not isinstance(reasoning, str) \
+                or not reasoning:
+            raise ValueError("continue_final_message: the final message must be the assistant's, with "
+                             "reasoning_content and no content or tool_calls")
+        if self.encoder.normalize_thinking_controls(enable_thinking, reasoning_effort) == "off":
+            raise ValueError("continue_final_message: thinking is off, so there is no reasoning to continue")
+        return messages[:-1], reasoning
 
 
 def _as_text(v):
@@ -131,6 +156,7 @@ class Qwen4(Qwen):
     reasoning_wrap_up = "\n\nI have thought about this long enough; time to give my answer.</think>"
     effort_turn = ""
     marked_controls = MARKED
+    continues_final_message = True
     video_max_tokens = 12288    # the video processor's own budget (video_preprocessor_config.json's longest_edge)
 
     def template(self, source):

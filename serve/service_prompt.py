@@ -20,7 +20,13 @@ class ServicePrompt:
         kwargs = self.minimal_off(kwargs)
         if kwargs.get("reasoning_effort") not in (None, ""):
             kwargs = dict(kwargs, reasoning_effort=self.dialect.effort_level(kwargs["reasoning_effort"]))
-        return self.dialect.template_kwargs(kwargs)
+        if not kwargs.get("continue_final_message"):
+            return self.dialect.template_kwargs(kwargs)
+        if not self.dialect.continues_final_message:
+            raise ValueError("continue_final_message: this model's prompt cannot continue a final assistant message")
+        kwargs = dict(kwargs)
+        del kwargs["continue_final_message"]          # past a dialect's own renaming, which may drop unknown keys
+        return {**self.dialect.template_kwargs(kwargs), "continue_final_message": True}
 
     def effort_tiers(self) -> tuple[list[str], str | None]:
         """(supported efforts, default effort) of this model, read from what its template does with each. Every client
