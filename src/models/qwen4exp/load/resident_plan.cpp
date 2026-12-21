@@ -3,6 +3,7 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "context.hpp"
 #include "pin_plan.hpp"
+#include "peer_keep.hpp"
 
 namespace basalt::models::qwen4exp::generate {
 
@@ -123,7 +124,10 @@ int resident_plan(Context& context) {
         // the GDN mixer split loads the first peer's key heads after its tier is filled, beside its prompt buffers
         int d0 = 0;
         cudaGetDevice(&d0);
-        const uint64_t first_keep = (uint64_t) peer_split_bytes(d0) + peer_prompt_bytes();
+        // the keep each peer holds before its deal (peer_keep.hpp): the free figure is measured after the tier loads, so
+        // the tier's term is 0, as is the RAM copy's mapping (registered before the start's pass, so already charged);
+        // the first peer's split and prompt rows load after its tier fills
+        const engine_local::PeerKeep keep{0, 0, (uint64_t) peer_split_bytes(d0), peer_prompt_bytes()};
         TierPeers::Open in;
         in.profile = &profile;
         in.main = &xcache;
@@ -135,9 +139,12 @@ int resident_plan(Context& context) {
         in.n_embd = g.n_embd;
         in.n_ff = g.n_ff;
         in.reserve = (uint64_t) std::max(o.peer_reserve_mib, 128) << 20;
-        in.keep = [first_keep](size_t card) -> uint64_t {
-            return ((card == 1 ? first_keep : 0) + (1 << 20) - 1) >> 20 << 20;   // whole MiB
-        };
+        if (!o.peer_reserves_mib.empty() && o.gpus.cards.size() > 1) {
+            in.reserves.reserve(o.gpus.cards.size() - 1);
+            for (size_t p = 0; p + 1 < o.gpus.cards.size(); ++p)
+                in.reserves.push_back((uint64_t) std::max(o.peer_reserve_for(p), 128) << 20);
+        }
+        in.keep = [keep](size_t card) -> uint64_t { return engine_local::peer_keep_bytes(keep, card == 1); };
         // the prompt stages, when the split is still wanted with its stages laid out (prompt_split cuts their layers)
         in.stages = context.split_want != nullptr && *context.split_want && context.pstages != nullptr && !context.pstages->empty();
         // copies need the RAM copy behind them: an exclusive tier's experts have none
