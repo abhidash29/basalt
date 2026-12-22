@@ -1,7 +1,21 @@
 #!/usr/bin/env python3
 """An all-MXFP8 pack from a Gemma 4 26B-A4B checkpoint or a fine-tune of it, download included.
 
-    python3 tools/convert/gemma4_mxfp8.py OWNER/MODEL --out PACK.basalt [--chat-template FILE] [--name NAME]
+Usage, from the root of the Basalt checkout:
+
+    python3 tools/convert/gemma4_mxfp8.py MODEL --out PACK.basalt [--chat-template FILE] [--name NAME] [--dry-run]
+
+Example, a fine-tune with a custom chat template. Run it with --dry-run first: that checks the repo and the disk space
+without downloading the weights. Then run it again without:
+
+    python3 tools/convert/gemma4_mxfp8.py ReadyArt/Melody1437-26B-A4B-v2.0 \\
+        --name "Melody1437 26B A4B v2.0" \\
+        --chat-template ~/workdir/crystal/config/llama-swap/chat-templates/gemma4-26B-template.jinja \\
+        --out ~/models/model-store/basalt/melody1437-26b-rebuild/pack/Melody1437-26B-A4B-v2.0-MXFP8.basalt \\
+        --dry-run
+
+--out names a new pack: an existing one is refused without --force. --revision pins the model to a commit, --no-drafter
+leaves speculative drafting out, and --downloads moves the hub files from downloads/ beside the pack to another disk.
 
 MODEL and --drafter are each a Hugging Face repo or a local checkpoint directory. In order:
 
