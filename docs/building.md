@@ -141,6 +141,9 @@ they are not regressions. Compare a change against the same list.
     bitwise equal, then "dec_moe_vram: formats 40 / 40" (12 / 13 for `_kq`).
   - `gpu_select_test` (CPU only): its expected messages predate `-DPEER_AMPERE=ON` (commit 875647b02), which lets an sm_86
     card be a peer. The warning now lists that card as unused, and the `CUDA_VISIBLE_DEVICES` check reads "".
+- `-DBASALT_MODELS="qwen4exp;gemma4"`, the build atlas serves from, adds two: `adapter_builtin_test`, and `ds41_peer_parity`
+  with both cards visible. Both are described under `all` below. `gemma4_kernels_parity` and `native_expert_parity_gemma4`
+  pass on the Blackwell card.
 - `-DBASALT_MODELS=all` adds nine:
   - `ds41_prefill_ffn_parity`, `ds41_peer_parity`: "peer rows match the single-card reference" fails with both cards
     visible; both pass with only the Blackwell card visible.
