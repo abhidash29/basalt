@@ -16,6 +16,15 @@ hf download google/gemma-4-31B-it-assistant --local-dir gemma4-31b-assistant
 python3 tools/convert/convert.py --checkpoint gemma4-31b --drafter gemma4-31b-assistant --mlp-nvfp4 --out Gemma-4-31B-it.basalt --name "Gemma 4 31B"
 ```
 
+For the 26B A4B or a fine-tune of it with every expert layer in MXFP8,
+[gemma4_mxfp8.py](../../tools/convert/gemma4_mxfp8.py) does all of it: it checks the repo before downloading the weights,
+checks them against the hub's checksums, converts, and writes the revisions and checksums to `<pack>.source.txt`.
+`--chat-template` puts your own template in the pack, `--dry-run` stops before the weights.
+
+```sh
+python3 tools/convert/gemma4_mxfp8.py OWNER/MODEL --out MODEL-MXFP8.basalt --chat-template my-template.jinja
+```
+
 - `experts`, `experts.layout`: each layer's routed experts, one NVFP4 (type 40) blob per expert `[gate | up | down]` (gate the
   first half of `gate_up_proj`), per matrix the tensor scale amax / (6 x 448), per 16 values the UE4M3 scale of least squared
   error among half to four times amax / 6, then the FP32 tail `{s_gate, s_up, s_down x per_expert_scale, 0}`. The layers that
