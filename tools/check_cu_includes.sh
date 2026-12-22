@@ -2,7 +2,7 @@
 # A .cu file is a translation unit of its own: compiling one inside another makes the includer's compile pay for all of
 # it on a single core (nvcc compiles a TU on one core, and a clean build is as slow as its slowest TU). This fails when a
 # file under src/, include/ or tests/ includes a .cu that tools/cu_includes.allow does not list, or when a line there no
-# longer matches an include. See "Build structure" in CONTRIBUTING.md.
+# longer matches an include.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

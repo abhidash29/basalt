@@ -1,7 +1,7 @@
 // prefill_width_test - a token's dense prompt product must not depend on how many rows share the launch (#132).
 //
 // The prompt path's non-MMQ dense products go through Gemm::f16 / Gemm::bf16, whose cuBLAS call takes the chunk's row
-// count T as part of the problem shape.  CONTRIBUTING ("What every change must include", item 1) says a token's output
+// count T as part of the problem shape.  A token's output
 // must not depend on the batch or window width, so this test runs a chunk at the width the prompt path uses for a full
 // window (512 rows), then runs the same token rows again in narrower batches (37, 64, 300, 511 rows, row r placed at
 // (r + 7) % w as in the issue's measurement), and compares every FP32 value bit for bit.  It also runs the rows inside a

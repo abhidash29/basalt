@@ -7,8 +7,6 @@ on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the integra
 
 <p align="center"><img src="docs/img/frontend.webp" alt="The Basalt web UI while a reply streams" width="720"></p>
 
-**Help wanted:** spare Blackwell compute for testing? See [Contributing](CONTRIBUTING.md#other-ways-to-help).
-
 Questions, help or just hanging out: join the [Discord](https://discord.gg/HMakYWw9G6).
 
 <p align="center">
@@ -158,8 +156,8 @@ How a request names a video, and the limits: [video](docs/running.md#video).
   [the `.basalt` file](docs/model-file.md), [file format changes](docs/basalt-file-changelog.md).
 - **Quality:** [precision](docs/precision/index.md), [method](docs/precision/quality-suite.md).
 - **Build and develop:** [building](docs/building.md), [adding a model](docs/architecture/adding-a-model.md), [community runs](docs/community.md),
-  [changelog](docs/changelog/index.md), [contributing](CONTRIBUTING.md).
-- **Coding agents:** In a Basalt checkout, ask your agent to read [AGENTS.md](AGENTS.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md) before changing or benchmarking Basalt.
+  [changelog](docs/changelog/index.md).
+- **Coding agents:** In a Basalt checkout, ask your agent to read [AGENTS.md](AGENTS.md) before changing or benchmarking Basalt.
 
 ## Credits
 

@@ -1,6 +1,5 @@
 <!--
 One topic per pull request. State what changed and the evidence for it.
-Read CONTRIBUTING.md first; it is the rulebook.
 Write "n/a" and the reason for a section this change does not touch.
 
 A community benchmark row is its own kind of pull request: fill "Community benchmark row" and delete the rest.

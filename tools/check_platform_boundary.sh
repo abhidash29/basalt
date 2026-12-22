@@ -21,7 +21,7 @@ while IFS=: read -r path count; do
   have="${allowed[${path}]:-0}"
   if (( count > have )); then
     echo "platform boundary: ${path} has ${count} raw OS/platform hits, allowed ${have}." >&2
-    echo "  Move the call behind src/platform (see CONTRIBUTING.md)." >&2
+    echo "  Move the call behind src/platform." >&2
     status=1
   elif (( count < have )); then
     echo "platform boundary: ${path} is down to ${count} hits (allowlist says ${have}); lower it in ${allow}." >&2
