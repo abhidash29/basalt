@@ -127,6 +127,55 @@ int run_resident_pack_room_test() {
         check(top_up_room(load_room, avail - 1, avail, true).bytes == 0, "no wrap under the floor");
     }
 
+    // HostMemory-aware ram_tier_room and file_cache_keep under a cgroup limit vs no-cgroup parity.
+    {
+        basalt::platform::HostMemory cg;
+        cg.host_available = cg.host_pinnable = gib(115);
+        cg.cgroup_available = cg.cgroup_limit = gib(71.5);
+        cg.available = cg.pinnable = gib(71.5);
+        const uint64_t host_res = gib(32), extra = kPostPlanHostBytes;
+        check(ram_tier_room(cg, host_res, true, extra) == ram_tier_room(gib(69.5), extra, true),
+              "cgroup HostMemory ram_tier_room (pinned) uses cgroup_ram_reserve plus extra");
+        check(ram_tier_room(cg, host_res, false, extra) == ram_tier_room(gib(69.5), extra, false),
+              "cgroup HostMemory ram_tier_room (pageable) uses cgroup_ram_reserve plus extra");
+        const FileCache fc{gib(2), 0};
+        const uint64_t usable = basalt::platform::ram_usable(cg, host_res, true);
+        check(file_cache_keep(usable, extra, true, gib(60), fc) == 0,
+              "60 GiB complement fits in 71.5 GiB cgroup with 32 GiB host reserve and zero file-cache keep");
+        basalt::platform::HostMemory tight = cg;
+        tight.host_available = tight.host_pinnable = tight.available = tight.pinnable = gib(40);
+        check(file_cache_keep(basalt::platform::ram_usable(tight, host_res, true), extra, true, gib(60), fc) > 0,
+              "tight host RAM still spills and keeps file-cache headroom");
+        basalt::platform::HostMemory nocg;
+        nocg.host_available = nocg.host_pinnable = nocg.available = nocg.pinnable = gib(100);
+        check(ram_tier_room(nocg, host_res, true, extra) == ram_tier_room(gib(100), host_res + extra, true) &&
+                  ram_tier_room(nocg, host_res, false, extra) == ram_tier_room(gib(100), host_res + extra, false),
+              "no-cgroup HostMemory overload matches scalar ram_tier_room");
+    }
+
+    // ram_tier_room_movable: a pinned tier's room with the reserve and a file-cache keep that may lie in the CMA pages
+    {
+        basalt::platform::HostMemory cma;
+        cma.host_available = cma.available = gib(39.19);
+        cma.host_pinnable = cma.pinnable = gib(35);
+        const uint64_t reserve = gib(2), keep = gib(1), extra = gib(2);
+        check(ram_tier_room_movable(cma, reserve, true, extra + keep, keep) ==
+                  ram_tier_room(gib(35), pinned_floor(reserve + extra + keep, reserve + keep, gib(4.19)), true),
+              "pinned, no cgroup: the room of the pinned floor");
+        check(ram_tier_room_movable(cma, reserve, false, extra + keep, keep) == ram_tier_room(cma, reserve, false, extra + keep),
+              "pageable: the HostMemory room");
+        check(ram_tier_room_movable(cma, gib(40), true, extra, 0) == 0, "a reserve above the available RAM: none");
+        basalt::platform::HostMemory none = cma;
+        none.host_pinnable = none.pinnable = none.available;
+        check(ram_tier_room_movable(none, reserve, true, extra + keep, keep) == ram_tier_room(none, reserve, true, extra + keep),
+              "nothing unpinnable: the HostMemory room");
+        basalt::platform::HostMemory cg = cma;
+        cg.cgroup_available = cg.cgroup_limit = gib(20);
+        cg.available = gib(20);
+        check(ram_tier_room_movable(cg, reserve, true, extra, 0) <= ram_tier_room(gib(20), extra, true),
+              "a cgroup caps it");
+    }
+
     std::printf("resident_pack_room_test: %d checks\n", checks);
     return 0;
 }

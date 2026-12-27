@@ -1,3 +1,4 @@
+#include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "basalt/kernels/cpu/expert_layout.hpp"
 #include "context.hpp"
@@ -37,7 +38,14 @@ int resident_load(Context& context) {
     // streamed during a prompt and copied back after it, so those are kept in RAM too as far as RAM allows.  The
     // bytes are the file's bytes and the placement is the same, so the answers are the plain mmap mode's; the
     // share-of-pinned figure above (which sizes the prompt path) is left as the mmap mode's for the same reason.
-    if (o.resident_cpu_experts) {
+    const bool tp_all_vram = context.tp != nullptr && context.tp->active && cache_fill_bytes >= expert_total_bytes;
+    const bool skip_uma_resident = !tp_all_vram && basalt::core::current_device_integrated() && cache_fill_bytes >= expert_total_bytes &&
+                                   stages.empty() && !o.resident_budget_given;
+    if (o.resident_cpu_experts && skip_uma_resident) {
+        if (o.serve) basalt::platform::watch_resident_ram(false, 0);
+        basalt::log::info("basalt generate", "integrated GPU holds all %lld experts in VRAM; skipping duplicate resident RAM copy",
+                          (long long) xcache.resident());
+    } else if (o.resident_cpu_experts && !tp_all_vram) {
         // the RAM copy is sized from the available RAM: without a reading the experts would silently stay in the file
         if (basalt::platform::HostMemory hm; !basalt::platform::host_available_memory(hm))
             return fatal_start_error(
@@ -50,7 +58,8 @@ int resident_load(Context& context) {
                                             : o.adapt_swaps * kSatBoost);
         // the copy leaves the reserve free (or the legacy headroom, when larger), and the driver's tracking of the
         // buffers whose RAM is held for them
-        const uint64_t reserve = basalt::core::plan_reserve(basalt::platform::ram_reserve());
+        const uint64_t ram_res = basalt::platform::ram_reserve();
+        const uint64_t reserve = basalt::core::plan_reserve(ram_res);
         uint64_t resident_headroom =
             std::max(o.resident_headroom, reserve) + basalt::core::pin_tracking_bytes(basalt::core::host_plan_bytes());
         // the adaptive swaps' exchange buffers, before the copy reads the free memory
@@ -64,27 +73,31 @@ int resident_load(Context& context) {
         // host buffer the engine takes later is allocated or held by now, so the copy takes what is above that, less
         // the driver's tracking of its own pages.
         src.set_file_cache(*context.file_cache);
+        uint64_t resident_movable = 0;   // of the headroom, the file cache's keep: movable pages, as the reserve
         {
             const uint64_t gpu_held = std::min(expert_total_bytes, cache_fill_bytes + peer_only_bytes);
             const uint64_t complement = expert_total_bytes - gpu_held;
             basalt::platform::HostMemory hm;
             const bool have_hm = basalt::platform::host_available_memory(hm);
             const uint64_t avail = have_hm ? (o.resident_pin ? hm.pinnable : hm.available) : 0;
+            const uint64_t usable = have_hm ? basalt::platform::ram_usable_movable(hm, ram_res, o.resident_pin) : 0;
+            const uint64_t base_extra = resident_headroom > ram_res ? resident_headroom - ram_res : 0;
             const uint64_t total = basalt::platform::total_physical_memory();
-            const uint64_t cgroup = have_hm ? hm.cgroup_limit : ~0ull;
-            const uint64_t physical = std::min(total > 0 ? total : avail, cgroup);
+            const uint64_t phys_host = total > 0 ? total : (have_hm ? hm.host_available : avail);
+            const basalt::platform::HostMemory total_hm = hm.capacity(phys_host);
             const uint64_t cache_keep =
-                basalt::core::file_cache_keep(avail, resident_headroom, o.resident_pin, complement, *context.file_cache);
+                basalt::core::file_cache_keep(usable, base_extra, o.resident_pin, complement, *context.file_cache);
             resident_headroom += cache_keep;
+            resident_movable = cache_keep;
             // a pinned copy: the reserve and the file cache are RAM for movable pages, which may sit where a pin cannot,
-            // so only the rest of the floor comes out of the pinnable RAM
-            const uint64_t unpinnable = o.resident_pin ? basalt::platform::unpinnable(hm) : 0;
-            if (o.resident_pin)
-                resident_headroom = basalt::core::pinned_floor(
-                    resident_headroom, basalt::platform::ram_reserve() + cache_keep, unpinnable);
-            const uint64_t room_avail = basalt::core::ram_tier_room(avail, resident_headroom, o.resident_pin);
+            // so only the part of them the unpinnable RAM cannot hold comes out of the pinnable RAM
+            const uint64_t unpinnable = o.resident_pin && have_hm ? basalt::platform::unpinnable(hm) : 0;
+            const uint64_t extra = base_extra + cache_keep;
+            const uint64_t room_avail = have_hm
+                ? basalt::core::ram_tier_room_movable(hm, ram_res, o.resident_pin, extra, cache_keep)
+                : basalt::core::ram_tier_room(avail, resident_headroom, o.resident_pin);
             const uint64_t room_total =
-                basalt::core::ram_tier_room(physical - std::min(physical, unpinnable), resident_headroom, o.resident_pin);
+                basalt::core::ram_tier_room_movable(total_hm, ram_res, o.resident_pin, extra, cache_keep);
             const uint64_t requested = o.resident_budget > 0 ? std::min(o.resident_budget, complement) : 0;
             const uint64_t copy = o.resident_budget > 0 ? requested : std::min({auto_resident_bytes, complement, room_avail});
             const uint64_t file_bytes = complement - std::min(copy, room_total);
@@ -153,12 +166,13 @@ int resident_load(Context& context) {
         bool resident_ok = src.plan_cache_complement(*context.reads, xcache, err, o.resident_pin, gpu_only, lend_from,
                                                      resident_headroom, o.resident_budget, &rank,
                                                      false, o.gpus.mode != basalt::program::GpuMode::One,
-                                                     victim_quota_ptr, prompt_lend_from, prompt_lend_hi);
+                                                     victim_quota_ptr, prompt_lend_from, prompt_lend_hi, resident_movable);
         std::string whole_err;
         if (!resident_ok && o.resident_soft) {
             whole_err = err;
             resident_ok = src.plan_cache_complement(*context.reads, xcache, err, o.resident_pin, gpu_only, -1, resident_headroom,
-                                                    basalt::core::FileExpertSource::kResidentWhatFits, &rank, o.serve);
+                                                    basalt::core::FileExpertSource::kResidentWhatFits, &rank, o.serve,
+                                                    false, nullptr, -1, -1, resident_movable);
             if (resident_ok) {
                 basalt::log::warn("basalt generate", "the whole complement does not fit in RAM (%s); the hottest %.2f GiB "
                                      "are kept in RAM", whole_err.c_str(), (double) src.resident_bytes() / 1073741824.0);
@@ -166,7 +180,7 @@ int resident_load(Context& context) {
             else
                 err = whole_err + "; " + err;
         }
-        if (o.serve) basalt::platform::start_memory_watchdog(o.resident_budget > 0 ? 0 : (1ull << 30));
+        if (o.serve && o.resident_budget == 0) basalt::platform::start_memory_watchdog(basalt::platform::load_ram_floor(ram_res));
         if (resident_ok && o.prefill_auto_fit && lend_from >= 0) {
             // A lent slot whose expert the complement holds is refilled from RAM; the others are read from the file.
             // Allow the backed slots plus a fixed amount of file reading per prompt.  Those reads are evictable page

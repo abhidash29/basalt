@@ -19,6 +19,7 @@
 #include "basalt/core/hit_hook.hpp"
 #include "basalt/core/model_file.hpp"
 #include "basalt/core/ram_load.hpp"
+#include "basalt/core/shared_ram.hpp"
 #include "basalt/kernels/cpu/pool.hpp"
 #include "basalt/platform/mapped_file.hpp"
 
@@ -295,6 +296,8 @@ public:
     /// `victim_quota` (optional, per layer): coldest prompt-lend primaries of each layer to leave unbacked as
     /// eligible eviction victims for adaptive promotion; [`prompt_lend_from`, `prompt_lend_hi`) bounds the
     /// prompt region (the KV tail at the cache's top stays backed). Both apply only with a lend region.
+    /// `movable_bytes`: the part of `headroom_bytes` above the reserve that is movable pages (the file cache's keep);
+    /// with the reserve it may lie in the RAM a pin cannot take (ram_tier_room_movable).
     /// pin_cache_complement in two steps, for a start's one pass: the copy is allocated, laid out and pinned, and its
     /// reads are queued in `reads` (complement_ready() is true, blob() points at where each expert lands);
     /// finish_complement() reports it once they have landed (`unbuffered`: the pass read around the file cache).
@@ -305,7 +308,7 @@ public:
         const std::vector<std::pair<int32_t, int32_t>>* rank = nullptr, bool allow_empty = false,
         bool peer_start = false,
         const std::vector<int64_t>* victim_quota = nullptr, int64_t prompt_lend_from = -1,
-        int64_t prompt_lend_hi = -1);
+        int64_t prompt_lend_hi = -1, uint64_t movable_bytes = 0);
     bool finish_complement(bool unbuffered, std::string& err);
     void close();
 
@@ -386,6 +389,8 @@ public:
     // Call between verify windows (the pool reads the offsets during one).
     void set_spares(int64_t n) { spares_want_ = n; }
     int64_t spares_free() const { return (int64_t) spare_free_.size(); }
+    bool complement_shared() const { return complement_shared_.valid(); }
+    bool complement_shared_attached() const { return complement_shared_.valid() && !complement_shared_.is_owner(); }
     /// A free place for `layer`'s blob (or `expert`'s exact v8 size when `expert >= 0`), or nullptr.
     uint8_t* spare_take(int64_t layer, uint64_t& off, int64_t expert = -1);
     /// `out` (held by no place) is read from the place at `off` from now on.
@@ -485,6 +490,7 @@ private:
     void* complement_arena_ = nullptr;
     const uint8_t* complement_host_ = nullptr;
     RamAllocation complement_allocation_;
+    SharedRamRegion complement_shared_;
     const uint8_t* complement_device_ = nullptr;
     std::vector<uint64_t> complement_slice_at_;
     std::vector<const uint8_t*> complement_slice_dev_;
@@ -538,6 +544,7 @@ private:
         bool register_arena = false;    ///< by a registration with the driver (else a working-set lock)
         std::vector<uint64_t> bounds;   ///< where a refused registration may be cut
         uint64_t headroom = 0;          ///< the RAM the load's sizing left free (room_above_load_floor)
+        uint64_t movable = 0;           ///< of it, above the reserve, movable pages (plan_cache_complement's movable_bytes)
     } pending_complement_;
     /// Pins the planned copy before its reads: registered (mapped) where the driver takes it, the rest locked in the
     /// working set. A long-term pin faults the pages it finds missing in outside the CMA pageblocks, so registering the

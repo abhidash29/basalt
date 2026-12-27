@@ -136,6 +136,20 @@ inline uint64_t ram_tier_room(uint64_t avail, uint64_t reserve, bool pinned) {
     return pinned ? above - (above + 36) / 37 : above;
 }
 
+/// Applies the full reserve to shared RAM and the capped reserve to the leaf, then deducts process-local
+/// `extra` (file cache keep, planned allocations) from both.
+inline uint64_t ram_tier_room(const platform::HostMemory& m, uint64_t reserve, bool pinned, uint64_t extra = 0) {
+    return ram_tier_room(platform::ram_usable(m, reserve, pinned), extra, pinned);
+}
+
+/// ram_tier_room() where `movable` bytes of `extra` are movable pages (a file-cache keep): they and the reserve may lie
+/// in the RAM a pin cannot take, so a pinned tier counts them against the available RAM (platform::ram_usable_movable).
+inline uint64_t ram_tier_room_movable(const platform::HostMemory& m, uint64_t reserve, bool pinned, uint64_t extra,
+                                      uint64_t movable) {
+    const uint64_t mv = movable < extra ? movable : extra;
+    return ram_tier_room(platform::ram_usable_movable(m, reserve, pinned, mv), extra - mv, pinned);
+}
+
 /// What an idle top-up of a RAM copy may still take, and which floor set it.
 struct TopUpRoom {
     uint64_t bytes = 0;
@@ -214,6 +228,12 @@ inline uint64_t file_cache_keep(uint64_t avail, uint64_t reserve, bool pinned, u
 inline uint64_t pinned_floor(uint64_t floor, uint64_t movable, uint64_t unpinnable) {
     const uint64_t in_unpinnable = std::min(floor, std::min(movable, unpinnable));
     return floor - in_unpinnable;
+}
+
+/// The part of a file-cache keep (file_cache_keep) a pinned tier leaves free beside it: the page cache can also sit in
+/// the `unpinnable` RAM (available less pinnable, the CMA pageblocks), so only the rest comes out of the pinnable RAM.
+inline uint64_t pinned_cache_keep(uint64_t keep, uint64_t unpinnable) {
+    return keep - (keep < unpinnable ? keep : unpinnable);
 }
 
 /// Memory a pin takes whole large pages of: aligned to and padded to 2 MiB.
