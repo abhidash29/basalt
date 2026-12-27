@@ -161,28 +161,33 @@ Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`.
 - Run GPU tests one at a time (`ctest -j1`, the default): in parallel they compete for the cards, and some fail for that
   reason alone (`batch_graph_memory_test`, `qsa_prompt_attn_parity`, `host_registration_test`, `checkpoint_transfer_test`).
 
-### Known failures: sm_120 main card + sm_86 peer, `-DBASALT_MODELS=qwen4exp -DPEER_AMPERE=ON`
+### Known failures: sm_120 main card + sm_86 peer, `-DBASALT_MODELS="qwen4exp;gemma4" -DPEER_AMPERE=ON`
 
-Measured with an RTX 5070 Ti and an RTX 3060. These 12 fail on the atlas branch whether or not a change is applied, so
-they are not regressions. Compare a change against the same list.
+Measured on 0.11.0 with an RTX 5070 Ti and an RTX 3060, in the build atlas serves from. These 15 fail on the atlas
+branch whether or not a change is applied, so they are not regressions. Compare a change against the same list.
 
-- With both cards visible, six tests launch main-card kernels on the sm_86 card ("no kernel image is available for
-  execution on the device", or "shared-memory opt-in failed"). They pass, or skip, with only the Blackwell card visible
+- With both cards visible, ten tests launch main-card kernels on the sm_86 card ("no kernel image is available for
+  execution on the device", or "shared-memory opt-in failed"), or reduce across the two cards through host memory,
+  which the sm_86 card fails. They pass, or skip, with only the Blackwell card visible
   (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<its index>`): `prompt_split_state_test`, `window_gemm_two_gpu`
-  (skips), `gdn_head_split_parity`, `gdn_chunk_parity`, `prefill_fp4_test`, and `peer_tile_parity`
-  (0.7.3: it runs the 16-bit tiles on device 1, which the engine gives only a Blackwell peer).
+  (skips), `gdn_head_split_parity`, `gdn_chunk_parity`, `prefill_fp4_test`, `peer_tile_parity` (it runs the 16-bit
+  tiles on device 1, which the engine gives only a Blackwell peer), `ds41_peer_parity` ("peer rows match the
+  single-card reference"), `tp_allreduce_parity` ("sliced sum != bf16(p0 + p1) (host memory)"), and
+  `mx_vhead_2048_parity`, `mx_vhead_3072_parity`, `mx_vhead_4096_parity` (their last check, "tp_allmax_f32 host").
 - These also fail with only the Blackwell card visible:
-  - `mid_chain_hold`, `mid_chain_hold_abort`: the kernel ends while the test holds an SM ("1 unexpected" / "2 unexpected").
   - `dec_moe_parity_nvfp4`, `dec_moe_parity_a3b`, `dec_moe_parity_a3b_kq`: the peer-math and routing checks are
     bitwise equal, then "dec_moe_vram: formats 40 / 40" (12 / 13 for `_kq`).
+  - `prefill_native_bf16_test`: "prefill gemm: cublasLtMatmul: cuBLAS status 15" (not supported) with CUDA 13.4.
   - `gpu_select_test` (CPU only): its expected messages predate `-DPEER_AMPERE=ON` (commit 875647b02), which lets an sm_86
     card be a peer. The warning now lists that card as unused, and the `CUDA_VISIBLE_DEVICES` check reads "".
-- `-DBASALT_MODELS="qwen4exp;gemma4"`, the build atlas serves from, adds two: `adapter_builtin_test`, and `ds41_peer_parity`
-  with both cards visible. Both are described under `all` below. `gemma4_kernels_parity` and `native_expert_parity_gemma4`
-  pass on the Blackwell card.
-- `-DBASALT_MODELS=all` adds nine:
-  - `ds41_prefill_ffn_parity`, `ds41_peer_parity`: "peer rows match the single-card reference" fails with both cards
-    visible; both pass with only the Blackwell card visible.
+- `mid_chain_hold`, `mid_chain_hold_abort` and `adapter_builtin_test`, which failed on 0.10.0, pass on 0.11.0.
+  `gemma4_kernels_parity` and `native_expert_parity_gemma4` pass on the Blackwell card.
+- The Python tests pass with only the Blackwell card visible. With both visible, the `basalt-bench` tests take the
+  sm_86 card as the main card and stop. Two tests that commit to a scratch repository fail where git signs every commit
+  and no signing key applies to the scratch repository.
+- `-DBASALT_MODELS=all` added eight on 0.10.0:
+  - `ds41_prefill_ffn_parity`: "peer rows match the single-card reference" fails with both cards visible; it passes
+    with only the Blackwell card visible.
   - the six `museglimmer_*` tests without a pack: they print "skip: no Muse Glimmer pack" and exit as a failure.
   - `adapter_builtin_test`: it does not list `museglimmer`, so its adapter count and its reading of the `kv` row fail.
 
