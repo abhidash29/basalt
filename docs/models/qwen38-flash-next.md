@@ -94,7 +94,8 @@ several slots draft only where the rounds measured more tokens a second that way
 ## Images and video
 
 `--vision dynamic`, a GPU number or `cpu` ([vision](../running.md#vision---vision)). Video works with images on and FFmpeg on the
-machine; frames decode on the GPU with NVDEC ([video](../running.md#video)).
+machine; frames decode on the GPU with NVDEC ([video](../running.md#video)). With `dynamic`, each image
+takes 1,024 to 4,096 merged tokens (this fork scales smaller images up; upstream's minimum is 64).
 
 ## Chat, thinking and tools
 

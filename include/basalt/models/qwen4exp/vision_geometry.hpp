@@ -8,8 +8,11 @@ namespace basalt::models::qwen4exp {
 
 /// Qwen4-35B-A3B takes its processor's own limit (preprocessor_config.json's longest_edge, 16,777,216 pixels: 16,384
 /// merged tokens); the other shapes keep the shared default. The encoder's arena is sized for the image being read.
+/// The minimum is atlas's own, above the processors' 64: a small picture is scaled up to 1,024 merged tokens (1,048,576
+/// pixels) before the encoder reads it. Video frames are sized elsewhere and keep their own budget.
 inline basalt::vision::Geometry vision_geometry() {
     basalt::vision::Geometry g;
+    g.min_tokens = 1024;
     if (shape_index() == kA3bShape) g.max_tokens = 16384;
     return g;
 }

@@ -82,8 +82,9 @@ For a separate reasoning channel, try `"low"` and validate the answer before par
 
 ## Images and video
 
-Images need `--vision dynamic` (`basalt serve` starts with vision off). Each image takes 64 to 16,384 merged tokens
-(the processor's `longest_edge` is 16,777,216 pixels). The encoder releases its workspace between requests.
+Images need `--vision dynamic` (`basalt serve` starts with vision off). Each image takes 1,024 to 16,384 merged tokens
+(the processor's `longest_edge` is 16,777,216 pixels; its own minimum is 64, and this fork scales smaller images up).
+The encoder releases its workspace between requests.
 
 - In [tensor mode](../configuration/gpus.md#tensor-mode) both cards keep their expert weights. The encoder allocates
   free VRAM on the second card for each image. If the largest image would not fit at startup, a warning estimates the
