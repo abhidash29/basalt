@@ -27,7 +27,8 @@ _MARK_ESCAPED = tuple((escaped, tag) for _, escaped, tag in _MARK_PAIRS)
 
 class Qwen4Template:
     """Renders messages with Qwen4's encoder, taking the keyword arguments of its Jinja template: `enable_thinking`,
-    `reasoning_effort` (xhigh, high, low, off) and `preserve_thinking`. A request the encoder refuses is a 400."""
+    `reasoning_effort` (xhigh, high, low, off), `preserve_thinking` and `terse` (the Qwen Sharp terse block). A request
+    the encoder refuses is a 400."""
 
     source = "qwen4 encoder (serve/models/qwen4_encoding.py)"
 
@@ -38,7 +39,7 @@ class Qwen4Template:
         return self.render_spans(messages, tools, **kwargs)[0]
 
     def render_spans(self, messages, tools=None, add_generation_prompt=True, enable_thinking=None,
-                     reasoning_effort=None, preserve_thinking=True, continue_final_message=False,
+                     reasoning_effort=None, preserve_thinking=True, terse=False, continue_final_message=False,
                      **_) -> tuple[str, list, list]:
         """(prompt, plain, cuts): the encoder's segments joined, the character spans of its data segments (control-token
         text there is text) and the offsets between segments. The model's tokenizer reads each segment on its own, so
@@ -54,7 +55,7 @@ class Qwen4Template:
                 add_generation_prompt = True
             segments = self.encoder.encode(messages, tools, add_generation_prompt=add_generation_prompt,
                                            enable_thinking=enable_thinking, reasoning_effort=reasoning_effort,
-                                           preserve_thinking=preserve_thinking)
+                                           preserve_thinking=preserve_thinking, terse=terse)
         except (ValueError, TypeError, KeyError, AttributeError) as e:
             raise frontend.TemplateRequestError(str(e)) from None
         if prefill:
@@ -144,13 +145,16 @@ class Qwen4Parser(frontend.OutputParser):
     capped = False          # the token cap ended the output: what would have followed a held call is unknown
 
     # An orphan closing sequence after prose, only when the final tag is an actual control token.
-    _orphan = "\n</parameter>\n</function>\n" + call_close
+    _orphans = ("\n</parameter>\n</function>\n" + call_close,
+                "\r\n</parameter>\r\n</function>\r\n" + call_close)
 
     def _hold(self, text, tags):
         if self.schemas and tags == (self.call_open,):
-            if text.rstrip("\r\n").endswith(self._orphan):
-                return len(self._orphan) + len(text) - len(text.rstrip("\r\n"))
-            tags += (self._orphan,)
+            trimmed = text.rstrip("\r\n")
+            for tail in self._orphans:
+                if trimmed.endswith(tail):
+                    return len(tail) + len(text) - len(trimmed)
+            tags += self._orphans
         return super()._hold(text, tags)
 
     def feed(self, delta: str, *, final: bool = False) -> list[frontend.Event]:
@@ -167,7 +171,7 @@ class Qwen4Parser(frontend.OutputParser):
     def finish(self, capped: bool = False) -> list[frontend.Event]:
         self.capped = capped
         if self.schemas and not self._in_code() and not self.think_open:
-            if self.state == "content" and self.buf.rstrip("\r\n") == self._orphan:
+            if self.state == "content" and self.buf.rstrip("\r\n") in self._orphans:
                 self.buf = ""
             elif self.state == "call" and not self.buf.strip() and self.scall is None:
                 self.state, self.buf = "content", ""
@@ -211,6 +215,7 @@ class Qwen4(Qwen):
     turn (xhigh, high, low or off) and the tool results in their own role."""
     name = "qwen4"
     uses_template_source = False
+    terse_block = True
     reasoning_close = "</think>"
     reasoning_wrap_up = "\n\nI have thought about this long enough; time to give my answer.</think>"
     effort_turn = ""

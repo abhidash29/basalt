@@ -89,3 +89,10 @@ python3 tools/convert/convert.py --splice B.basalt --ngram-file ngram-Q8_0.gguf 
 The new pack's `meta.external.ngram` names the file relative to the pack's folder, with its SHA-256; every other byte is
 the old pack's. Keep the file at that path (a hard link beside each pack works). `--ple-io direct` and `ram` read it as they
 read a table inside a pack, and the output is the same.
+
+## Scaled FP8 embedding tables
+
+The reader accepts `per_layer_token_embd.weight` stored as F8_E4M3 (type 44) with one byte per value.
+Set `basalt.ple.scale` in `meta.gguf_kv` to the table's positive, finite FP32 scale. The host multiplies
+each decoded value by that scale for both direct reads and in-memory lookups. The reader rejects
+a missing or invalid scale. This setting is independent of the expert projections and their scales.
