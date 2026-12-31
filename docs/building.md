@@ -183,24 +183,25 @@ Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`.
 
 ### Known failures: sm_120 main card + sm_86 peer, `-DBASALT_MODELS="qwen4exp;gemma4" -DPEER_AMPERE=ON`
 
-Measured on 0.11.0 with an RTX 5070 Ti and an RTX 3060, in the build atlas serves from. These 15 fail on the atlas
-branch whether or not a change is applied, so they are not regressions. Compare a change against the same list.
+Measured on 0.12.0 with an RTX 5070 Ti and an RTX 3060, in a test build with the options atlas serves from. These 15
+fail on the atlas branch whether or not a change is applied, so they are not regressions. Compare a change against the
+same list.
 
-- With both cards visible, ten tests launch main-card kernels on the sm_86 card ("no kernel image is available for
+- With both cards visible, 13 tests launch main-card kernels on the sm_86 card ("no kernel image is available for
   execution on the device", or "shared-memory opt-in failed"), or reduce across the two cards through host memory,
   which the sm_86 card fails. They pass, or skip, with only the Blackwell card visible
   (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<its index>`): `prompt_split_state_test`, `window_gemm_two_gpu`
   (skips), `gdn_head_split_parity`, `gdn_chunk_parity`, `prefill_fp4_test`, `peer_tile_parity` (it runs the 16-bit
   tiles on device 1, which the engine gives only a Blackwell peer), `ds41_peer_parity` ("peer rows match the
-  single-card reference"), `tp_allreduce_parity` ("sliced sum != bf16(p0 + p1) (host memory)"), and
+  single-card reference"), `tp_allreduce_parity` ("sliced sum != bf16(p0 + p1) (host memory)"), its decode runs
+  `tp_decode_parity` ("no kernel image") and `tp_decode_graph` ("in-place graph sum (host memory)"; skips), and
   `mx_vhead_2048_parity`, `mx_vhead_3072_parity`, `mx_vhead_4096_parity` (their last check, "tp_allmax_f32 host").
 - These also fail with only the Blackwell card visible:
-  - `dec_moe_parity_nvfp4`, `dec_moe_parity_a3b`, `dec_moe_parity_a3b_kq`: the peer-math and routing checks are
-    bitwise equal, then "dec_moe_vram: formats 40 / 40" (12 / 13 for `_kq`).
   - `prefill_native_bf16_test`: "prefill gemm: cublasLtMatmul: cuBLAS status 15" (not supported) with CUDA 13.4.
   - `gpu_select_test` (CPU only): its expected messages predate `-DPEER_AMPERE=ON` (commit 875647b02), which lets an sm_86
     card be a peer. The warning now lists that card as unused, and the `CUDA_VISIBLE_DEVICES` check reads "".
-- `mid_chain_hold`, `mid_chain_hold_abort` and `adapter_builtin_test`, which failed on 0.10.0, pass on 0.11.0.
+- `dec_moe_parity_nvfp4`, `dec_moe_parity_a3b` and `dec_moe_parity_a3b_kq`, which failed on 0.11.0, pass on 0.12.0.
+  `mid_chain_hold`, `mid_chain_hold_abort` and `adapter_builtin_test`, which failed on 0.10.0, still pass.
   `gemma4_kernels_parity` and `native_expert_parity_gemma4` pass on the Blackwell card.
 - The Python tests pass with only the Blackwell card visible. With both visible, the `basalt-bench` tests take the
   sm_86 card as the main card and stop. Two tests that commit to a scratch repository fail where git signs every commit
